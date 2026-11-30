@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture: srcset</title>
+  </head>
+  <body>
+    <h1>Fixture srcset</h1>
+    <!-- A responsive page: srcset outranks src, so peek has to put the saved
+         srcset back and release has to strip it again. -->
+    <img
+      src="/page/1.png"
+      srcset="/page/400x600.png 400w, /page/800x1200.png 800w"
+      sizes="800px"
+      width="800"
+      height="1200"
+      alt="trang 1"
+    />
+  </body>
+</html>

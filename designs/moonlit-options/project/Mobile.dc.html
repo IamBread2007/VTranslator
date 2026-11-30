@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#15111b">
+<title>Manga Translator · Cài đặt trên mobile</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="/_blob/37f280e00555a4357e5abd250d1a0735">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 100%; min-width: 0; background: #15111b; color: #f5eefb; font-family: 'Be Vietnam Pro', 'Segoe UI', sans-serif; font-size: 14px; line-height: 1.55">
+  <dc-import name="Main" accent="{{accent}}" hint-size="100%,844px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#ceb8ee","options":["#ceb8ee","#efbfd0","#c1c9f0"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#ceb8ee' };
+  }
+}
+</script>
+</body>
+</html>

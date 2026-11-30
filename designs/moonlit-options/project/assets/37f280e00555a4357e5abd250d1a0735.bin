@@ -1,0 +1,93 @@
+.moon-app *, .moon-app *::before, .moon-app *::after { box-sizing: border-box; }
+.moon-app { color-scheme: dark; -webkit-font-smoothing: antialiased; }
+.moon-app button, .moon-app input, .moon-app select { font: inherit; }
+.moon-app button, .moon-app a, .moon-app summary { -webkit-tap-highlight-color: transparent; }
+.moon-app button { cursor: pointer; }
+.moon-app button:disabled { cursor: default; opacity: .55; }
+.moon-app button, .moon-app a { transition: border-color 160ms ease-out, background-color 160ms ease-out, opacity 160ms ease-out; }
+.moon-app input::placeholder { color: #aa9bb8; opacity: 1; }
+.moon-app input:focus, .moon-app select:focus { border-color: #d0b9f2 !important; }
+.moon-app :focus-visible { outline: 2px solid #ead4ff; outline-offset: 4px; }
+.moon-app input[type="checkbox"] { accent-color: #ceb8ee; }
+.moon-app input[type="number"] { font-variant-numeric: tabular-nums; }
+.moon-app svg { display: block; flex: none; }
+.moon-app h1, .moon-app h2, .moon-app h3 { text-wrap: balance; }
+.moon-app p { text-wrap: pretty; }
+.moon-app [hidden] { display: none !important; }
+.moon-app .moon-skip { position: absolute; left: 24px; top: -80px; z-index: 20; }
+.moon-app .moon-skip:focus { top: 16px; }
+.moon-app .moon-nav { text-align: left; }
+.moon-app .moon-nav[aria-pressed="true"] { background: #30243f !important; border-color: #69517e !important; color: #e9d8ff !important; }
+.moon-app .moon-primary:active { background: #bca0df !important; }
+.moon-app .moon-secondary:active, .moon-app .moon-nav:active { background: #382a45 !important; }
+.moon-app .moon-field[aria-invalid="true"] { border-color: #eea6b1 !important; }
+.moon-app .moon-code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+.moon-app .moon-reader-row + .moon-reader-row { border-top: 1px solid #44364f; }
+@media (hover: hover) and (pointer: fine) {
+  .moon-app .moon-primary:hover:not(:disabled) { background: #decbf6 !important; }
+  .moon-app .moon-secondary:hover:not(:disabled) { background: #302638 !important; border-color: #b49bc9 !important; }
+  .moon-app .moon-nav:hover { background: #231c2b !important; color: #f5edf9 !important; }
+  .moon-app .moon-text-button:hover:not(:disabled) { color: #f4dbff !important; background: #2c2234 !important; }
+  .moon-app a:hover { color: #f2deff !important; }
+}
+@media (max-width: 1180px) {
+  .moon-app .moon-layout { gap: 28px !important; padding: 28px !important; }
+  .moon-app .moon-sidebar { flex-basis: 172px !important; }
+  .moon-app .moon-main { flex-basis: 650px !important; }
+  .moon-app .moon-art-column { flex-basis: 230px !important; }
+  .moon-app .moon-portrait { height: 352px !important; }
+  .moon-app .moon-form-column { flex-basis: 390px !important; }
+}
+@media (max-width: 960px) {
+  .moon-app { min-height: 0 !important; }
+  .moon-app .moon-layout { display: block !important; padding: 24px !important; }
+  .moon-app .moon-sidebar { gap: 22px !important; margin-bottom: 28px !important; }
+  .moon-app .moon-brand { gap: 10px !important; }
+  .moon-app .moon-brand-name { font-size: 16px !important; }
+  .moon-app .moon-sidebar-bottom, .moon-app .moon-nav-label { display: none !important; }
+  .moon-app .moon-navigation { display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; gap: 8px !important; }
+  .moon-app .moon-nav { flex: 1 1 150px !important; justify-content: center !important; }
+  .moon-app .moon-main { width: 100% !important; }
+  .moon-app .moon-header { margin-bottom: 24px !important; }
+  .moon-app .moon-art-column { flex-basis: 220px !important; }
+  .moon-app .moon-header-mark { display: none !important; }
+}
+@media (max-width: 720px) {
+  .moon-app .moon-layout { padding: 22px 18px 30px !important; }
+  .moon-app .moon-sidebar { margin-bottom: 26px !important; }
+  .moon-app .moon-brand-symbol { width: 38px !important; height: 38px !important; border-radius: 12px !important; }
+  .moon-app .moon-brand-subtitle { display: none !important; }
+  .moon-app .moon-navigation { gap: 6px !important; }
+  .moon-app .moon-nav { flex: 1 1 0 !important; min-width: 0 !important; flex-direction: column !important; gap: 6px !important; padding: 10px 5px !important; font-size: 11px !important; line-height: 1.45 !important; min-height: 68px !important; text-align: center !important; }
+  .moon-app .moon-nav svg { width: 18px !important; height: 18px !important; }
+  .moon-app .moon-header { margin-bottom: 20px !important; gap: 12px !important; }
+  .moon-app .moon-page-title { font-size: 31px !important; letter-spacing: -1px !important; }
+  .moon-app .moon-page-description { font-size: 13px !important; max-width: 280px !important; }
+  .moon-app .moon-mobile-avatar { display: block !important; }
+  .moon-app .moon-content { display: flex !important; flex-direction: column !important; gap: 22px !important; }
+  .moon-app .moon-form-column, .moon-app .moon-art-column { width: 100% !important; flex: none !important; }
+  .moon-app .moon-panel { padding: 20px 18px !important; border-radius: 18px !important; }
+  .moon-app .moon-panel-title { font-size: 16px !important; }
+  .moon-app .moon-section-description { font-size: 12px !important; }
+  .moon-app .moon-local-row input { flex-basis: 100% !important; }
+  .moon-app .moon-local-row button { flex: 1 1 110px !important; }
+  .moon-app .moon-field-pair { flex-direction: column !important; gap: 18px !important; }
+  .moon-app .moon-field-pair > div { flex: none !important; width: 100% !important; }
+  .moon-app .moon-save-footer { align-items: stretch !important; flex-direction: column !important; gap: 14px !important; }
+  .moon-app .moon-save-footer button { width: 100% !important; justify-content: center !important; }
+  .moon-app .moon-vision { align-items: flex-start !important; }
+  .moon-app .moon-art-column { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 14px !important; padding-top: 0 !important; }
+  .moon-app .moon-art-card { border-radius: 18px !important; transform: none !important; }
+  .moon-app .moon-portrait, .moon-app .moon-reze-picture { height: 180px !important; }
+  .moon-app .moon-art-caption { padding: 14px !important; }
+  .moon-app .moon-art-name { font-size: 17px !important; letter-spacing: -.4px !important; }
+  .moon-app .moon-art-series { font-size: 9px !important; letter-spacing: 1px !important; }
+  .moon-app .moon-art-decoration { display: none !important; }
+  .moon-app .moon-art-source { grid-column: 1 / -1; }
+  .moon-app .moon-page-footer { margin-top: 22px !important; }
+  .moon-app .moon-site-actions { width: 100% !important; }
+  .moon-app .moon-site-actions button { flex: 1 1 auto !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .moon-app *, .moon-app *::before, .moon-app *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

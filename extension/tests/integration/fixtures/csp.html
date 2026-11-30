@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <!-- A reader that forbids every font and stylesheet load. The HUD's faces
+         are built from fetched bytes and its rules are an adopted sheet, so
+         neither directive may reach the pill. -->
+    <meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'none'" />
+    <title>Fixture: strict CSP</title>
+  </head>
+  <body>
+    <h1>Trang có CSP chặt</h1>
+    <img src="/page/1.png" width="800" height="1200" alt="trang 1" />
+  </body>
+</html>

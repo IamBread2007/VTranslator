@@ -1,0 +1,16 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-11-12T07:44:34.697Z" },
+  "title": "Manga Translator · Moonlit Violet",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": { "x": 0, "y": 0, "w": 1440, "h": 1160, "title": "Options · Desktop", "expand": "fill", "is_interactive": true, "radius": 16 },
+    "Mobile.dc.html": { "x": 1520, "y": 0, "w": 390, "h": 844, "title": "Options · Mobile", "is_interactive": true, "radius": 24 }
+  },
+  "order": ["Main.dc.html", "Mobile.dc.html"],
+  "notes": {
+    "moonlit-title": { "x": 0, "y": -270, "text": "Manga Translator · Moonlit Violet", "kind": "title1", "maxW": 1910, "color": "purple" }
+  },
+  "designSystems": []
+}

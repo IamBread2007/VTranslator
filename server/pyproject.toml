@@ -1,0 +1,10 @@
+[project]
+name = "mt"
+version = "1.1.0"
+description = "MangaTranslater local server: bubble detection, OCR, translation, inpainting"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["slow: model-heavy integration tests (deselect with -m 'not slow')"]

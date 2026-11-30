@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#15111b" />
+    <title>Cài đặt Manga Translator</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <a class="moon-skip" href="#settings-content">Đến phần cài đặt</a>
+    <div class="moon-app">
+      <div class="moon-layout">
+        <aside class="moon-sidebar" aria-label="Điều hướng cài đặt">
+          <div class="moon-brand">
+            <span class="moon-brand-symbol" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 7c-2-2-6-2-9-1v13c3-1 7-1 9 1 2-2 6-2 9-1V9" />
+                <path d="M12 7v13M17 3v5M14.5 5.5h5" />
+                <path d="M6 10h2M6 13h2" />
+              </svg>
+            </span>
+            <span class="moon-brand-copy">
+              <span class="moon-brand-name">Manga Translator</span>
+              <span class="moon-brand-subtitle">YOUR READING CORNER</span>
+            </span>
+          </div>
+
+          <div class="moon-nav-wrap">
+            <p class="moon-nav-label">CÀI ĐẶT TIỆN ÍCH</p>
+            <nav class="moon-navigation" aria-label="Các phần cài đặt">
+              <button class="moon-nav" type="button" data-section="connections" aria-pressed="true" aria-controls="connections">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m8 12 4 4m1-11 6 6M15 3l-3 3 6 6 3-3M9 9l-3 3a4.2 4.2 0 0 0 6 6l3-3M5 19l-2 2" />
+                </svg>
+                <span>Kết nối &amp; API</span>
+              </button>
+              <button class="moon-nav" type="button" data-section="preferences" aria-pressed="false" aria-controls="preferences">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h7m4 0h5M4 17h3m4 0h9" />
+                  <circle cx="13" cy="7" r="2" />
+                  <circle cx="9" cy="17" r="2" />
+                </svg>
+                <span>Tuỳ chọn dịch</span>
+              </button>
+              <button class="moon-nav" type="button" data-section="readers" aria-pressed="false" aria-controls="readers">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1v15" />
+                </svg>
+                <span>Trang đọc truyện</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="moon-sidebar-bottom">
+            <a class="moon-github" href="https://github.com/IamBread2007/VTranslator" target="_blank" rel="noopener noreferrer" aria-label="Mở repo VTranslator trên GitHub" title="VTranslator trên GitHub">
+              <svg width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 19 4.77 5.07 5.07 0 0 0 18.91 1S17.73.65 15 2.48a13.38 13.38 0 0 0-7 0C5.27.65 4.09 1 4.09 1A5.07 5.07 0 0 0 4 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 8 18.13V22" />
+              </svg>
+              <span>GitHub</span>
+            </a>
+            <div class="moon-shortcut">
+              <kbd class="moon-code">Alt + T</kbd>
+              <p>Dịch nhanh ngay trên trang đang đọc.</p>
+            </div>
+          </div>
+        </aside>
+
+        <main class="moon-main" id="settings-content">
+          <header class="moon-header">
+            <div class="moon-heading">
+              <h1 class="moon-page-title">Cài đặt<span class="moon-title-dot">.</span></h1>
+              <p class="moon-page-description">Sẵn sàng cho chương truyện tiếp theo.</p>
+            </div>
+            <img class="moon-mobile-avatar" src="assets/options/nazuna-night.jpg" alt="Nazuna Nanakusa" />
+          </header>
+
+          <div id="status" role="status" aria-live="polite"></div>
+
+          <div class="moon-content">
+            <div class="moon-form-column">
+              <section class="moon-section" id="connections" aria-labelledby="connections-title">
+                <h2 class="moon-visually-hidden" id="connections-title">Kết nối &amp; API</h2>
+
+                <form class="moon-panel" id="form" aria-labelledby="local-title">
+                  <div class="moon-panel-head">
+                    <span class="moon-panel-icon" aria-hidden="true">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="7" rx="2" />
+                        <rect x="3" y="14" width="18" height="7" rx="2" />
+                        <path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" />
+                      </svg>
+                    </span>
+                    <div>
+                      <h2 class="moon-panel-title" id="local-title">Server local</h2>
+                      <p class="moon-section-description">Nhận diện chữ và xử lý ảnh trên máy.</p>
+                    </div>
+                  </div>
+
+                  <div class="moon-row">
+                    <label for="serverUrl">URL server local</label>
+                    <div class="moon-local-row">
+                      <input class="moon-field moon-code" id="serverUrl" name="serverUrl" type="url" required autocomplete="off" spellcheck="false" />
+                      <button class="moon-secondary" id="check" type="button">Kiểm tra</button>
+                      <button class="moon-text-button" type="submit">Lưu URL</button>
+                    </div>
+                  </div>
+                </form>
+
+                <form class="moon-panel" id="providerForm" novalidate aria-labelledby="provider-title">
+                  <div class="moon-panel-head">
+                    <span class="moon-panel-icon moon-panel-icon-blush" aria-hidden="true">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="8" cy="8" r="4" />
+                        <path d="m11 11 9 9m-3-3 3-3m-6 0 3-3M6.5 7h.01" />
+                      </svg>
+                    </span>
+                    <div>
+                      <h2 class="moon-panel-title" id="provider-title">Nhà cung cấp dịch</h2>
+                      <p class="moon-section-description">Chọn dịch vụ cho bản dịch của bạn.</p>
+                    </div>
+                  </div>
+
+                  <div id="providerErrorSummary" class="moon-error-summary" role="alert" tabindex="-1" hidden>
+                    <p>Chưa lưu được nhà cung cấp. Hãy sửa:</p>
+                    <ul></ul>
+                  </div>
+
+                  <div class="moon-row">
+                    <label for="providerKind">Nhà cung cấp</label>
+                    <select class="moon-field" id="providerKind" name="providerKind" aria-describedby="providerKindHint">
+                      <option value="openai">Local model / OpenAI-compatible</option>
+                      <option value="google">Google Translate</option>
+                    </select>
+                    <p id="providerKindHint" class="moon-hint">Google Translate chỉ nhận chữ OCR của từng vùng rồi trả bản dịch: không cần URL, model hay key.</p>
+                  </div>
+
+                  <div class="moon-field-pair">
+                    <div class="moon-row" id="providerBaseUrlRow">
+                      <label for="providerBaseUrl">API base URL</label>
+                      <input class="moon-field moon-code" id="providerBaseUrl" name="providerBaseUrl" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8080/v1" aria-describedby="providerBaseUrlHint" />
+                      <p id="providerBaseUrlHint" class="moon-hint">URL gốc của endpoint OpenAI-compatible; phần <code>/chat/completions</code> do server thêm.</p>
+                      <p id="providerBaseUrlError" class="moon-field-error" hidden></p>
+                    </div>
+                    <div class="moon-row" id="providerModelRow">
+                      <label for="providerModel">Model</label>
+                      <input class="moon-field moon-code" id="providerModel" name="providerModel" type="text" autocomplete="off" spellcheck="false" placeholder="qwen2.5-vl-7b" aria-describedby="providerModelHint" />
+                      <p id="providerModelHint" class="moon-hint">Tên model đúng như server nhận, ví dụ <code>gpt-4.1-mini</code>.</p>
+                      <p id="providerModelError" class="moon-field-error" hidden></p>
+                    </div>
+                  </div>
+
+                  <div class="moon-row" id="providerApiKeyRow">
+                    <div class="moon-field-head">
+                      <label for="providerApiKey">API key</label>
+                      <span class="moon-field-note">Không bắt buộc với local</span>
+                    </div>
+                    <div class="moon-key-wrap">
+                      <input class="moon-field moon-code moon-key-input" id="providerApiKey" name="providerApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập API key của bạn" aria-describedby="providerApiKeyHint" />
+                      <button class="moon-key-toggle" id="toggleApiKey" type="button" aria-label="Hiện API key" title="Hiện API key" aria-pressed="false">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </button>
+                    </div>
+                    <p id="providerApiKeyHint" class="moon-hint">Có thể để trống nếu server local không yêu cầu key. Key chỉ lưu trên máy này, không đồng bộ qua Google.</p>
+                  </div>
+
+                  <label class="moon-vision" for="providerVision" id="providerVisionRow">
+                    <input id="providerVision" name="providerVision" type="checkbox" checked aria-describedby="providerVisionHint" />
+                    <span>
+                      <span class="moon-vision-title">Model hỗ trợ ảnh <span>(vision)</span></span>
+                      <span id="providerVisionHint" class="moon-vision-hint">Gửi ảnh để model hiểu ngữ cảnh. Tắt để chỉ gửi chữ.</span>
+                    </span>
+                  </label>
+
+                  <div class="moon-google-note" id="providerGoogleNote" hidden>
+                    <h3>Không cần API key</h3>
+                    <p>Google Translate nhận chữ đã được OCR để dịch. Server local vẫn cần chạy để nhận diện chữ và xử lý ảnh.</p>
+                  </div>
+
+                  <div class="moon-save-footer">
+                    <div class="moon-privacy">
+                      <svg width="15" height="18" viewBox="0 0 24 24" fill="none" stroke="#c9b5db" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="5" y="10" width="14" height="11" rx="2" />
+                        <path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3" />
+                      </svg>
+                      <span id="providerPrivacy">Key chỉ lưu trên máy này.<br />Không đồng bộ qua Google.</span>
+                    </div>
+                    <button class="moon-primary" type="submit" id="providerSave">Lưu nhà cung cấp</button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="moon-section" id="preferences" aria-labelledby="preferences-title" hidden>
+                <form class="moon-panel" id="preferencesForm" novalidate aria-labelledby="preferences-title">
+                  <div class="moon-panel-head">
+                    <div>
+                      <h2 class="moon-panel-title" id="preferences-title">Tuỳ chọn dịch</h2>
+                      <p class="moon-section-description">Ngôn ngữ và giới hạn cho mỗi lần dịch.</p>
+                    </div>
+                  </div>
+
+                  <div class="moon-field-pair">
+                    <div class="moon-row">
+                      <label for="sourceLang">Ngôn ngữ nguồn</label>
+                      <select class="moon-field" id="sourceLang" name="sourceLang">
+                        <option value="auto">Tự động nhận diện</option>
+                        <option value="ja">Tiếng Nhật</option>
+                        <option value="ko">Tiếng Hàn</option>
+                        <option value="zh">Tiếng Trung</option>
+                        <option value="en">Tiếng Anh</option>
+                        <option value="pt">Tiếng Bồ Đào Nha (Brazil)</option>
+                        <option value="es">Tiếng Tây Ban Nha (Mỹ Latin / Mexico)</option>
+                        <option value="id">Tiếng Indonesia</option>
+                        <option value="fr">Tiếng Pháp</option>
+                      </select>
+                    </div>
+                    <div class="moon-row">
+                      <label for="targetLang">Ngôn ngữ đích</label>
+                      <input class="moon-field moon-readonly" id="targetLang" name="targetLang" type="text" readonly />
+                    </div>
+                  </div>
+
+                  <div class="moon-preferences-limits">
+                    <div>
+                      <h3>Giới hạn khi dịch cả chương</h3>
+                      <p>Mỗi trang là một lần gọi server và có thể tốn phí API. Tiện ích hỏi lại khi vượt ngưỡng và dừng ở số trang tối đa.</p>
+                    </div>
+                    <div class="moon-field-pair">
+                      <div class="moon-row">
+                        <label for="consentThreshold">Số trang dịch trước khi hỏi</label>
+                        <input class="moon-field moon-code" id="consentThreshold" name="consentThreshold" type="number" min="1" step="1" />
+                      </div>
+                      <div class="moon-row">
+                        <label for="maxPages">Số trang tối đa mỗi lần</label>
+                        <input class="moon-field moon-code" id="maxPages" name="maxPages" type="number" min="1" step="1" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="moon-save-footer moon-save-footer-end">
+                    <button class="moon-primary" type="submit">Lưu tuỳ chọn</button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="moon-section" id="readers" aria-labelledby="readers-title" hidden>
+                <div class="moon-panel">
+                  <div class="moon-panel-head">
+                    <div>
+                      <h2 class="moon-panel-title" id="readers-title">Trang đọc truyện</h2>
+                      <p class="moon-section-description">Chọn cách đọc để <kbd class="moon-code">Alt + T</kbd> dịch được các ảnh trong chương đã có trên trang, kể cả ngoài màn hình.</p>
+                    </div>
+                  </div>
+
+                  <div class="moon-empty" id="emptySites">
+                    <img src="assets/options/nazuna-closeup.jpg" alt="" />
+                    <div>
+                      <h3>Chưa thêm trang đọc</h3>
+                      <p>Thêm tên miền bên dưới.<br />Các trang khác vẫn dùng chế độ tự động.</p>
+                    </div>
+                  </div>
+
+                  <ul class="moon-reader-list" id="modes"></ul>
+
+                  <form class="moon-site-form" id="modesForm" novalidate>
+                    <div class="moon-field-pair">
+                      <div class="moon-row">
+                        <label for="newHost">Tên miền</label>
+                        <input class="moon-field moon-code" id="newHost" type="text" placeholder="mangadex.org" autocomplete="off" spellcheck="false" />
+                      </div>
+                      <div class="moon-row">
+                        <label for="newMode">Cách đọc</label>
+                        <select class="moon-field" id="newMode"></select>
+                      </div>
+                    </div>
+                    <div class="moon-site-actions">
+                      <button class="moon-primary" type="button" id="addMode">Thêm trang</button>
+                      <button class="moon-text-button" type="button" id="resetModes">Xoá hết</button>
+                    </div>
+                  </form>
+                </div>
+              </section>
+
+              <footer class="moon-page-footer">
+                <svg width="14" height="19" viewBox="0 0 24 24" fill="none" stroke="#bba4cf" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 11v6M12 7h.01" />
+                </svg>
+                <span>Cài đặt nhà cung cấp áp dụng từ lần dịch tiếp theo.</span>
+              </footer>
+            </div>
+
+            <aside class="moon-art-column" aria-label="Góc anime">
+              <figure class="moon-art-card moon-art-card-main">
+                <img class="moon-portrait" src="assets/options/nazuna-night.jpg" alt="Nazuna Nanakusa mỉm cười dưới ánh đèn hồng tím" />
+                <figcaption class="moon-art-caption">
+                  <span class="moon-art-series">CALL OF THE NIGHT</span>
+                  <span class="moon-art-name">Nazuna Nanakusa</span>
+                  <svg class="moon-art-decoration" width="27" height="27" viewBox="0 0 32 32" fill="none" stroke="#edbdd2" stroke-width="1.2" stroke-linecap="round" aria-hidden="true">
+                    <path d="m16 2 3.8 10.2L30 16l-10.2 3.8L16 30l-3.8-10.2L2 16l10.2-3.8Z" />
+                  </svg>
+                </figcaption>
+              </figure>
+
+              <figure class="moon-art-card moon-art-card-reze">
+                <img class="moon-reze-portrait" src="assets/options/reze-portrait.jpg" alt="Chân dung Reze tóc tím trên nền hồng" />
+                <figcaption class="moon-art-caption">
+                  <div>
+                    <span class="moon-art-series">CHAINSAW MAN</span>
+                    <span class="moon-art-name">Reze</span>
+                  </div>
+                  <svg class="moon-art-decoration" width="25" height="25" viewBox="0 0 32 32" fill="none" stroke="#ceb8ee" stroke-width="1.2" aria-hidden="true">
+                    <circle cx="16" cy="16" r="3" />
+                    <path d="M14 12c-6-10-12-1-5 3-10 2-5 12 2 7-2 10 10 10 9 1 8 5 13-5 5-7 9-5 1-13-4-6 0-11-11-9-7 2Z" />
+                  </svg>
+                </figcaption>
+              </figure>
+
+              <div class="moon-art-source">
+                <span>Ảnh tham khảo</span>
+                <a href="https://www.pinterest.com/pin/704320829260892722/" target="_blank" rel="noopener noreferrer">Nazuna</a>
+                <span>·</span>
+                <a href="https://it.pinterest.com/pin/102668066512103546/" target="_blank" rel="noopener noreferrer">Reze</a>
+              </div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

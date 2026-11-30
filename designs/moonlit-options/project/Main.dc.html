@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#15111b">
+<title>Manga Translator · Cài đặt</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="/_blob/37f280e00555a4357e5abd250d1a0735">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&amp;display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="moon-app" style="width: 100%; min-height: 1160px; background: #15111b; color: #f5eefb; font-family: 'Be Vietnam Pro', 'Segoe UI', sans-serif; font-size: 14px; line-height: 1.55">
+  <a class="moon-skip" href="#settings-content" style="min-height: 44px; padding: 12px 20px; border-radius: 10px; background: #ceb8ee; color: #251a32; font-weight: 600; text-decoration: none">Đến phần cài đặt</a>
+  <div class="moon-layout" style="max-width: 1440px; min-height: inherit; margin: 0 auto; padding: 36px; display: flex; flex-wrap: wrap; align-items: stretch; gap: 40px">
+    <aside class="moon-sidebar" aria-label="Điều hướng cài đặt" style="flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 44px">
+      <div class="moon-brand" style="display: flex; align-items: center; gap: 12px; padding: 4px 0">
+        <span class="moon-brand-symbol" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 1px solid #8c72a6; border-radius: 14px; background: #342641; color: {{accent}}">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7c-2-2-6-2-9-1v13c3-1 7-1 9 1 2-2 6-2 9-1V9"></path><path d="M12 7v13M17 3v5M14.5 5.5h5"></path><path d="M6 10h2M6 13h2"></path></svg>
+        </span>
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="moon-brand-name" style="font-size: 16px; line-height: 1.35; font-weight: 700; letter-spacing: -.5px">Manga Translator</span>
+          <span class="moon-brand-subtitle" style="font-size: 11px; color: #b7a9c6; letter-spacing: 1.7px">YOUR READING CORNER</span>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <p class="moon-nav-label" style="margin: 0; padding: 0 14px; color: #b7a9c6; font-size: 10px; font-weight: 600; letter-spacing: 1.7px">CÀI ĐẶT TIỆN ÍCH</p>
+        <nav class="moon-navigation" style="display: flex; flex-direction: column; gap: 8px">
+          <button class="moon-nav" type="button" aria-pressed="{{connections}}" onClick="{{showConnections}}" style="min-height: 50px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 13px; background: transparent; color: #b7a9c6; font-size: 13px; font-weight: 500">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 4 4m1-11 6 6M15 3l-3 3 6 6 3-3M9 9l-3 3a4.2 4.2 0 0 0 6 6l3-3M5 19l-2 2"></path></svg>
+            <span>Kết nối &amp; API</span>
+          </button>
+          <button class="moon-nav" type="button" aria-pressed="{{preferences}}" onClick="{{showPreferences}}" style="min-height: 50px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 13px; background: transparent; color: #b7a9c6; font-size: 13px; font-weight: 500">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"></path><circle cx="13" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle></svg>
+            <span>Tuỳ chọn dịch</span>
+          </button>
+          <button class="moon-nav" type="button" aria-pressed="{{readers}}" onClick="{{showReaders}}" style="min-height: 50px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 13px; background: transparent; color: #b7a9c6; font-size: 13px; font-weight: 500">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1v15"></path></svg>
+            <span>Trang đọc truyện</span>
+          </button>
+        </nav>
+      </div>
+      <div class="moon-sidebar-bottom" style="margin-top: auto; display: flex; flex-direction: column; gap: 24px; padding: 0 14px 12px">
+        <a href="https://github.com/IamBread2007/VTranslator" target="_blank" rel="noopener noreferrer" aria-label="Mở repo VTranslator trên GitHub" title="VTranslator trên GitHub" style="display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 44px; min-height: 44px; color: #d9c5e8; text-decoration: none">
+          <svg width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 19 4.77 5.07 5.07 0 0 0 18.91 1S17.73.65 15 2.48a13.38 13.38 0 0 0-7 0C5.27.65 4.09 1 4.09 1A5.07 5.07 0 0 0 4 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 8 18.13V22"></path></svg>
+          <span style="font-size: 12px; letter-spacing: .5px">GitHub</span>
+        </a>
+        <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 22px; border-top: 1px solid #3b3045">
+          <kbd class="moon-code" style="padding: 6px 11px; color: #e8d9f2; font-size: 12px; background: #261e30; border: 1px solid #63516f; border-radius: 7px">Alt + T</kbd>
+          <p style="margin: 0; max-width: 150px; color: #b7a9c6; font-size: 12px; line-height: 1.7">Dịch nhanh ngay trên trang đang đọc.</p>
+        </div>
+      </div>
+    </aside>
+
+    <main class="moon-main" id="settings-content" style="flex: 999 1 840px; min-width: 0">
+      <header class="moon-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px; margin-bottom: 30px; padding: 4px 0 6px">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <h1 class="moon-page-title" style="margin: 0; font-size: 38px; font-weight: 600; line-height: 1.25; letter-spacing: -1.6px">Cài đặt<span style="color: #efbfd0">.</span></h1>
+          <p class="moon-page-description" style="margin: 0; color: #b7a9c6; font-size: 14px">Sẵn sàng cho chương truyện tiếp theo.</p>
+        </div>
+        <img class="moon-mobile-avatar" src="/_blob/0d365f54b338608a31e395bf991f0ffd" alt="Nazuna Nanakusa" style="display: none; width: 52px; height: 52px; border: 2px solid #8c6aa2; border-radius: 19px; object-fit: cover; object-position: 57% 35%">
+      </header>
+
+      <div class="moon-content" style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px">
+        <div class="moon-form-column" style="flex: 999 1 540px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+          <sc-if value="{{connections}}" hint-placeholder-val="{{true}}">
+            <form class="moon-panel" onSubmit="{{saveLocal}}" noValidate="{{true}}" aria-labelledby="local-title" style="margin: 0; display: flex; flex-direction: column; gap: 20px; padding: 24px; border: 1px solid #44364f; border-radius: 22px; background: #201a28">
+              <div style="display: flex; align-items: center; gap: 13px">
+                <span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border: 1px solid #51405f; border-radius: 13px; background: #2c2237; color: {{accent}}">
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"></rect><rect x="3" y="14" width="18" height="7" rx="2"></rect><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"></path></svg>
+                </span>
+                <div style="min-width: 0; display: flex; flex-direction: column; gap: 3px">
+                  <h2 class="moon-panel-title" id="local-title" style="margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.4px">Server local</h2>
+                  <p class="moon-section-description" style="margin: 0; color: #b7a9c6; font-size: 12px">Nhận diện chữ và xử lý ảnh trên máy.</p>
+                </div>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 8px">
+                <label for="serverUrl" style="font-size: 12px; font-weight: 500; color: #e6dbf0">URL server local</label>
+                <div class="moon-local-row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 9px">
+                  <input class="moon-field moon-code" id="serverUrl" name="serverUrl" type="url" value="{{serverUrl}}" onChange="{{editServerUrl}}" ref="{{serverRef}}" aria-invalid="{{localInvalid}}" aria-describedby="local-message" autoComplete="off" spellCheck="{{false}}" style="flex: 999 1 245px; min-width: 0; width: 100%; height: 48px; padding: 0 13px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                  <button class="moon-secondary" type="button" onClick="{{checkLocal}}" style="min-height: 48px; padding: 0 15px; border: 1px solid #806e8f; border-radius: 12px; background: #2c2335; color: #f0e5fa; font-size: 12px; font-weight: 500">Kiểm tra</button>
+                  <button class="moon-text-button" type="submit" style="min-height: 48px; padding: 0 13px; border: 1px solid #51415e; border-radius: 12px; background: transparent; color: #dcc5f2; font-size: 12px; font-weight: 600">Lưu URL</button>
+                </div>
+                <p id="local-message" role="status" aria-live="polite" style="display: {{localMessageDisplay}}; margin: 4px 0 0; color: {{localMessageColor}}; font-size: 12px; line-height: 1.7">{{localMessage}}</p>
+              </div>
+            </form>
+
+            <form class="moon-panel" onSubmit="{{saveProvider}}" noValidate="{{true}}" aria-labelledby="provider-title" style="margin: 0; display: flex; flex-direction: column; gap: 20px; padding: 24px; border: 1px solid #51405e; border-radius: 22px; background: #201a28">
+              <div style="display: flex; align-items: center; gap: 13px">
+                <span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; border: 1px solid #624255; border-radius: 13px; background: #392632; color: #efbfd0">
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="4"></circle><path d="m11 11 9 9m-3-3 3-3m-6 0 3-3M6.5 7h.01"></path></svg>
+                </span>
+                <div style="min-width: 0; display: flex; flex-direction: column; gap: 3px">
+                  <h2 class="moon-panel-title" id="provider-title" style="margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.4px">Nhà cung cấp dịch</h2>
+                  <p class="moon-section-description" style="margin: 0; color: #b7a9c6; font-size: 12px">Chọn dịch vụ cho bản dịch của bạn.</p>
+                </div>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 8px">
+                <label for="providerKind" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Nhà cung cấp</label>
+                <select class="moon-field" id="providerKind" name="providerKind" value="{{providerKind}}" onChange="{{editProviderKind}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 13px">
+                  <option value="openai">Local model / OpenAI-compatible</option>
+                  <option value="google">Google Translate</option>
+                </select>
+              </div>
+              <sc-if value="{{openAI}}" hint-placeholder-val="{{true}}">
+                <div class="moon-field-pair" style="display: flex; flex-wrap: wrap; gap: 16px">
+                  <div style="flex: 1.2 1 230px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="providerBaseUrl" style="font-size: 12px; font-weight: 500; color: #e6dbf0">API base URL</label>
+                    <input class="moon-field moon-code" id="providerBaseUrl" name="providerBaseUrl" type="url" value="{{baseUrl}}" onChange="{{editBaseUrl}}" onBlur="{{blurBaseUrl}}" ref="{{baseRef}}" aria-required="{{true}}" aria-invalid="{{baseInvalid}}" aria-describedby="base-hint base-error" placeholder="http://127.0.0.1:8080/v1" autoComplete="off" spellCheck="{{false}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                    <p id="base-hint" style="margin: 0; color: #b7a9c6; font-size: 11px; line-height: 1.7">Không thêm <span class="moon-code" style="color: #c9b9d8">/chat/completions</span>.</p>
+                    <p id="base-error" role="alert" style="display: {{baseErrorDisplay}}; margin: 0; font-size: 12px; color: #ffc3ca">{{baseError}}</p>
+                  </div>
+                  <div style="flex: 1 1 165px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="providerModel" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Model</label>
+                    <input class="moon-field moon-code" id="providerModel" name="providerModel" type="text" value="{{model}}" onChange="{{editModel}}" onBlur="{{blurModel}}" ref="{{modelRef}}" aria-required="{{true}}" aria-invalid="{{modelInvalid}}" aria-describedby="model-hint model-error" placeholder="qwen2.5-vl-7b" autoComplete="off" spellCheck="{{false}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                    <p id="model-hint" style="margin: 0; color: #b7a9c6; font-size: 11px; line-height: 1.7">Tên model mà server đang dùng.</p>
+                    <p id="model-error" role="alert" style="display: {{modelErrorDisplay}}; margin: 0; font-size: 12px; color: #ffc3ca">{{modelError}}</p>
+                  </div>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 8px">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+                    <label for="providerApiKey" style="font-size: 12px; font-weight: 500; color: #e6dbf0">API key</label>
+                    <span style="font-size: 11px; color: #b7a9c6">Không bắt buộc với local</span>
+                  </div>
+                  <div style="position: relative; width: 100%">
+                    <input class="moon-field moon-code" id="providerApiKey" name="providerApiKey" type="{{keyType}}" value="{{apiKey}}" onChange="{{editApiKey}}" aria-describedby="key-hint" placeholder="Nhập API key của bạn" autoComplete="off" spellCheck="{{false}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 56px 0 14px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 13px">
+                    <button class="moon-text-button" type="button" aria-label="{{keyToggleLabel}}" title="{{keyToggleLabel}}" aria-pressed="{{revealKey}}" onClick="{{toggleKey}}" style="position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; background: transparent; color: #cfbddf">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    </button>
+                  </div>
+                  <p id="key-hint" style="margin: 0; color: #b7a9c6; font-size: 11px; line-height: 1.7">Có thể để trống nếu server local không yêu cầu key.</p>
+                </div>
+                <label class="moon-vision" for="providerVision" style="min-height: 76px; display: flex; align-items: center; gap: 13px; padding: 15px; border: 1px solid #51405e; border-radius: 14px; background: #2a2133; cursor: pointer">
+                  <input id="providerVision" name="providerVision" type="checkbox" checked="{{vision}}" onChange="{{editVision}}" aria-describedby="vision-hint" style="flex: none; width: 19px; height: 19px; margin: 3px 0 0">
+                  <span style="display: flex; flex-direction: column; gap: 4px">
+                    <span style="font-size: 12px; font-weight: 500; color: #ede3f7">Model hỗ trợ ảnh <span style="font-weight: 400; color: #b7a9c6">(vision)</span></span>
+                    <span id="vision-hint" style="font-size: 11px; color: #b7a9c6; line-height: 1.65">Gửi ảnh để model hiểu ngữ cảnh. Tắt để chỉ gửi chữ.</span>
+                  </span>
+                </label>
+              </sc-if>
+              <sc-if value="{{google}}" hint-placeholder-val="{{false}}">
+                <div style="display: flex; flex-direction: column; gap: 8px; padding: 22px; border: 1px solid #685276; border-radius: 14px; background: #2a2233">
+                  <h3 style="margin: 0; color: #e7d5f4; font-size: 15px; font-weight: 600">Không cần API key</h3>
+                  <p style="margin: 0; color: #b7a9c6; font-size: 13px; line-height: 1.8">Google Translate nhận chữ đã được OCR để dịch. Server local vẫn cần chạy để nhận diện chữ và xử lý ảnh.</p>
+                </div>
+              </sc-if>
+              <div class="moon-save-footer" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding-top: 20px; border-top: 1px solid #44364f">
+                <div style="display: flex; align-items: flex-start; gap: 8px; flex: 1 1 190px; color: #b7a9c6; font-size: 11px; line-height: 1.7">
+                  <svg width="15" height="18" viewBox="0 0 24 24" fill="none" stroke="#c9b5db" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3"></path></svg>
+                  <sc-if value="{{openAI}}" hint-placeholder-val="{{true}}"><span>Key chỉ lưu trên máy này.<br>Không đồng bộ qua Google.</span></sc-if>
+                  <sc-if value="{{google}}" hint-placeholder-val="{{false}}"><span>Áp dụng từ lần dịch tiếp theo.</span></sc-if>
+                </div>
+                <button class="moon-primary" type="submit" style="min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 19px; border: 1px solid {{accent}}; border-radius: 12px; background: {{accent}}; color: #281a35; font-size: 12px; font-weight: 600">
+                  <span>Lưu nhà cung cấp</span>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"></path></svg>
+                </button>
+              </div>
+              <p role="status" aria-live="polite" style="display: {{providerMessageDisplay}}; margin: 0; padding: 12px 14px; border: 1px solid #6b567a; border-radius: 10px; background: #2b2135; color: #e4cfee; font-size: 12px; line-height: 1.7">{{providerMessage}}</p>
+            </form>
+          </sc-if>
+
+          <sc-if value="{{preferences}}" hint-placeholder-val="{{false}}">
+            <form class="moon-panel" onSubmit="{{savePreferences}}" noValidate="{{true}}" aria-labelledby="preferences-title" style="margin: 0; display: flex; flex-direction: column; gap: 26px; padding: 24px; border: 1px solid #44364f; border-radius: 22px; background: #201a28">
+              <div style="display: flex; flex-direction: column; gap: 7px">
+                <h2 class="moon-panel-title" id="preferences-title" style="margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.4px">Tuỳ chọn dịch</h2>
+                <p class="moon-section-description" style="margin: 0; color: #b7a9c6; font-size: 12px">Ngôn ngữ và giới hạn cho mỗi lần dịch.</p>
+              </div>
+              <div class="moon-field-pair" style="display: flex; flex-wrap: wrap; gap: 16px">
+                <div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                  <label for="sourceLang" style="color: #e6dbf0; font-size: 12px; font-weight: 500">Ngôn ngữ nguồn</label>
+                  <select class="moon-field" id="sourceLang" name="sourceLang" value="{{sourceLang}}" onChange="{{editSourceLang}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                    <option value="auto">Tự động nhận diện</option><option value="ja">Tiếng Nhật</option><option value="ko">Tiếng Hàn</option><option value="zh">Tiếng Trung</option><option value="en">Tiếng Anh</option><option value="pt">Tiếng Bồ Đào Nha (Brazil)</option><option value="es">Tiếng Tây Ban Nha (Mỹ Latin / Mexico)</option><option value="id">Tiếng Indonesia</option><option value="fr">Tiếng Pháp</option>
+                  </select>
+                </div>
+                <div style="flex: 1 1 165px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                  <label for="targetLang" style="color: #e6dbf0; font-size: 12px; font-weight: 500">Ngôn ngữ đích</label>
+                  <input id="targetLang" name="targetLang" type="text" value="Tiếng Việt (vi)" readOnly="{{true}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 13px; border: 1px solid #685675; border-radius: 12px; background: #2b2234; color: #d3c5e1; font-size: 13px">
+                </div>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 18px; padding-top: 24px; border-top: 1px solid #44364f">
+                <div style="display: flex; flex-direction: column; gap: 7px">
+                  <h3 style="margin: 0; font-size: 15px; font-weight: 500; color: #eadff4">Giới hạn khi dịch cả chương</h3>
+                  <p style="margin: 0; color: #b7a9c6; font-size: 12px; line-height: 1.8">Mỗi trang là một lần gọi server và có thể tốn phí API. Extension hỏi lại khi vượt ngưỡng và dừng ở số trang tối đa.</p>
+                </div>
+                <div class="moon-field-pair" style="display: flex; flex-wrap: wrap; gap: 16px">
+                  <div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="consentThreshold" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Số trang dịch trước khi hỏi</label>
+                    <input class="moon-field moon-code" id="consentThreshold" name="consentThreshold" type="number" min="1" step="1" value="{{consentThreshold}}" onChange="{{editConsentThreshold}}" ref="{{consentRef}}" aria-describedby="preferences-message" style="width: 100%; height: 48px; padding: 0 13px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 14px">
+                  </div>
+                  <div style="flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="maxPages" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Số trang tối đa mỗi lần</label>
+                    <input class="moon-field moon-code" id="maxPages" name="maxPages" type="number" min="1" step="1" value="{{maxPages}}" onChange="{{editMaxPages}}" ref="{{maxPagesRef}}" aria-describedby="preferences-message" style="width: 100%; height: 48px; padding: 0 13px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 14px">
+                  </div>
+                </div>
+              </div>
+              <div class="moon-save-footer" style="display: flex; align-items: center; justify-content: flex-end; gap: 16px; border-top: 1px solid #44364f; padding-top: 20px">
+                <button class="moon-primary" type="submit" style="min-height: 48px; padding: 0 23px; border: 1px solid {{accent}}; border-radius: 12px; background: {{accent}}; color: #281a35; font-size: 12px; font-weight: 600">Lưu tuỳ chọn</button>
+              </div>
+              <p id="preferences-message" role="status" aria-live="polite" style="display: {{preferencesMessageDisplay}}; margin: 0; color: {{preferencesMessageColor}}; font-size: 12px; line-height: 1.8">{{preferencesMessage}}</p>
+            </form>
+          </sc-if>
+
+          <sc-if value="{{readers}}" hint-placeholder-val="{{false}}">
+            <section class="moon-panel" aria-labelledby="readers-title" style="display: flex; flex-direction: column; gap: 24px; padding: 24px; border: 1px solid #44364f; border-radius: 22px; background: #201a28">
+              <div style="display: flex; flex-direction: column; gap: 8px">
+                <h2 class="moon-panel-title" id="readers-title" style="margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.4px">Trang đọc truyện</h2>
+                <p class="moon-section-description" style="margin: 0; color: #b7a9c6; font-size: 12px; line-height: 1.8">Chọn cách đọc để <kbd class="moon-code" style="color: #e0c8f0">Alt + T</kbd> dịch được các ảnh trong chương đã có trên trang, kể cả ngoài màn hình.</p>
+              </div>
+              <sc-if value="{{emptySites}}" hint-placeholder-val="{{true}}">
+                <div style="display: flex; align-items: center; gap: 18px; padding: 24px 18px; border: 1px dashed #6f5a80; border-radius: 16px; background: #241d2d">
+                  <img src="/_blob/0ed51d2793b79d10ba6f0c77ec85e984" alt="" style="flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: 22px; border: 1px solid #9475a2">
+                  <div style="display: flex; flex-direction: column; gap: 5px">
+                    <h3 style="margin: 0; font-size: 13px; font-weight: 500">Chưa thêm trang đọc</h3>
+                    <p style="margin: 0; font-size: 12px; color: #b7a9c6; line-height: 1.8">Thêm tên miền bên dưới.<br>Các trang khác vẫn dùng chế độ tự động.</p>
+                  </div>
+                </div>
+              </sc-if>
+              <sc-if value="{{hasSites}}" hint-placeholder-val="{{false}}">
+                <div style="border: 1px solid #59446a; border-radius: 14px; background: #261e30; overflow: hidden">
+                  <sc-for list="{{sites}}" as="site" hint-placeholder-count="0">
+                    <div class="moon-reader-row" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px">
+                      <span class="moon-code" style="flex: 1 1 150px; min-width: 0; color: #e8d8f4; font-size: 12px; overflow-wrap: anywhere">{{site.host}}</span>
+                      <select class="moon-field" value="{{site.mode}}" onChange="{{site.change}}" aria-label="{{site.selectLabel}}" style="flex: 1 1 200px; min-width: 0; height: 44px; padding: 0 10px; border: 1px solid #806e8f; border-radius: 9px; background: #17121e; color: #eee5f5; font-size: 11px">
+                        <option value="auto">Tự động · ảnh gần màn hình</option><option value="vertical-scroll">Cuộn dọc · một cột dài</option><option value="paged">Lật trang · bấm sang trang sau</option><option value="horizontal-slide">Lướt ngang · như lật sách</option>
+                      </select>
+                      <button class="moon-text-button" type="button" onClick="{{site.remove}}" aria-label="{{site.removeLabel}}" style="min-height: 44px; padding: 0 11px; border: 1px solid #785062; border-radius: 9px; background: transparent; color: #efbfd0; font-size: 12px">Xoá</button>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <form onSubmit="{{addSite}}" noValidate="{{true}}" style="margin: 0; display: flex; flex-direction: column; gap: 18px">
+                <div class="moon-field-pair" style="display: flex; flex-wrap: wrap; gap: 16px">
+                  <div style="flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="newHost" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Tên miền</label>
+                    <input class="moon-field moon-code" id="newHost" name="newHost" type="text" value="{{newHost}}" onChange="{{editHost}}" ref="{{hostRef}}" aria-describedby="sites-message" placeholder="mangadex.org" autoComplete="off" spellCheck="{{false}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                  </div>
+                  <div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+                    <label for="newMode" style="font-size: 12px; font-weight: 500; color: #e6dbf0">Cách đọc</label>
+                    <select class="moon-field" id="newMode" name="newMode" value="{{newMode}}" onChange="{{editNewMode}}" style="width: 100%; min-width: 0; height: 48px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 12px; background: #17121e; color: #eee5f5; font-size: 12px">
+                      <option value="auto">Tự động · ảnh gần màn hình</option><option value="vertical-scroll">Cuộn dọc · một cột dài</option><option value="paged">Lật trang · bấm sang trang sau</option><option value="horizontal-slide">Lướt ngang · như lật sách</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="moon-site-actions" style="display: flex; flex-wrap: wrap; gap: 10px">
+                  <button class="moon-primary" type="submit" style="min-height: 48px; padding: 0 20px; border: 1px solid {{accent}}; border-radius: 12px; background: {{accent}}; color: #281a35; font-size: 12px; font-weight: 600">Thêm trang</button>
+                  <button class="moon-text-button" type="button" disabled="{{emptySites}}" onClick="{{resetSites}}" style="min-height: 48px; padding: 0 16px; border: 1px solid #715264; border-radius: 12px; background: transparent; color: #efbfd0; font-size: 12px">Xoá hết</button>
+                </div>
+              </form>
+              <div style="display: {{sitesMessageDisplay}}; flex-direction: column; align-items: flex-start; gap: 8px">
+                <p id="sites-message" role="status" aria-live="polite" style="margin: 0; color: #e3cceF; font-size: 12px; line-height: 1.8">{{sitesMessage}}</p>
+                <sc-if value="{{canUndo}}" hint-placeholder-val="{{false}}"><button class="moon-text-button" type="button" onClick="{{undoSites}}" style="min-height: 44px; padding: 0 12px; border: 1px solid #806e8f; border-radius: 10px; background: transparent; color: #e4cefa; font-size: 12px">Hoàn tác</button></sc-if>
+              </div>
+            </section>
+          </sc-if>
+          <footer class="moon-page-footer" style="display: flex; align-items: flex-start; gap: 8px; padding: 0 4px; margin-top: 2px; color: #b7a9c6; font-size: 11px; line-height: 1.8">
+            <svg width="14" height="19" viewBox="0 0 24 24" fill="none" stroke="#bba4cf" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7h.01"></path></svg>
+            <span>Cài đặt nhà cung cấp áp dụng từ lần dịch tiếp theo.</span>
+          </footer>
+        </div>
+
+        <aside class="moon-art-column" aria-label="Góc anime" style="flex: 1 1 276px; min-width: 0; padding-top: 6px; display: flex; flex-direction: column; gap: 25px">
+          <figure class="moon-art-card" style="position: relative; margin: 0; border: 1px solid #69475f; border-radius: 100px 100px 24px 24px; overflow: hidden; background: #2c1d30">
+            <img class="moon-portrait" src="/_blob/0d365f54b338608a31e395bf991f0ffd" alt="Nazuna Nanakusa mỉm cười dưới ánh đèn hồng tím" style="display: block; width: 100%; height: 386px; object-fit: cover; object-position: 55% 35%; filter: saturate(.76)">
+            <figcaption class="moon-art-caption" style="position: relative; display: flex; flex-direction: column; gap: 7px; padding: 21px 23px 25px; background: #2c1d30">
+              <span class="moon-art-series" style="color: #dab3ca; font-size: 10px; font-weight: 500; letter-spacing: 1.8px">CALL OF THE NIGHT</span>
+              <span class="moon-art-name" style="font-size: 27px; line-height: 1.3; letter-spacing: -1.1px; font-weight: 500; color: #f8e3ee">Nazuna Nanakusa</span>
+              <svg class="moon-art-decoration" width="27" height="27" viewBox="0 0 32 32" fill="none" stroke="#edbdd2" stroke-width="1.2" stroke-linecap="round" aria-hidden="true" style="position: absolute; right: 17px; top: -16px"><path d="m16 2 3.8 10.2L30 16l-10.2 3.8L16 30l-3.8-10.2L2 16l10.2-3.8Z"></path></svg>
+            </figcaption>
+          </figure>
+          <figure class="moon-art-card" style="margin: 0 3px; border: 1px solid #5d4a70; border-radius: 20px; overflow: hidden; background: #292133; transform: rotate(-2deg)">
+            <img class="moon-reze-portrait" src="/_blob/930b994f87bbd66e1effe65c6981d3ab" alt="Chân dung Reze tóc tím trên nền hồng" style="display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: contain; object-position: center; filter: saturate(.8)">
+            <figcaption class="moon-art-caption" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 19px; background: #292133">
+              <div style="display: flex; flex-direction: column; gap: 4px"><span class="moon-art-series" style="color: #c2b0d2; font-size: 9px; font-weight: 500; letter-spacing: 1.6px">CHAINSAW MAN</span><span class="moon-art-name" style="font-size: 23px; line-height: 1.3; font-weight: 500; color: #ede0f8; letter-spacing: -.8px">Reze</span></div>
+              <svg class="moon-art-decoration" width="25" height="25" viewBox="0 0 32 32" fill="none" stroke="#ceb8ee" stroke-width="1.2" aria-hidden="true"><circle cx="16" cy="16" r="3"></circle><path d="M14 12c-6-10-12-1-5 3-10 2-5 12 2 7-2 10 10 10 9 1 8 5 13-5 5-7 9-5 1-13-4-6 0-11-11-9-7 2Z"></path></svg>
+            </figcaption>
+          </figure>
+          <div class="moon-art-source" style="display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; color: #b7a9c6; font-size: 10px">
+            <span>Ảnh tham khảo</span><a href="https://www.pinterest.com/pin/704320829260892722/" target="_blank" rel="noreferrer" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; color: #cdb8de; text-underline-offset: 4px">Nazuna</a><span>·</span><a href="https://it.pinterest.com/pin/102668066512103546/" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; color: #cdb8de; text-underline-offset: 4px">Reze</a>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#ceb8ee","options":["#ceb8ee","#efbfd0","#c1c9f0"]},"$preview":{"width":1440,"height":1160}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      tab: 'connections', serverUrl: 'http://127.0.0.1:8765', providerKind: 'openai',
+      baseUrl: '', model: '', apiKey: '', revealKey: false, vision: true,
+      sourceLang: 'auto', consentThreshold: '10', maxPages: '60',
+      localMessage: '', localInvalid: false, providerMessage: '', baseError: '', modelError: '',
+      preferencesMessage: '', preferencesInvalid: false,
+      newHost: '', newMode: 'paged', sites: [], sitesMessage: '', undo: null
+    };
+    this.serverRef = { current: null };
+    this.baseRef = { current: null };
+    this.modelRef = { current: null };
+    this.consentRef = { current: null };
+    this.maxPagesRef = { current: null };
+    this.hostRef = { current: null };
+  }
+
+  urlProblem(value, label) {
+    if (!value.trim()) return 'Nhập ' + label + ' bắt đầu bằng http:// hoặc https://.';
+    try {
+      const url = new URL(value.trim());
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'URL phải bắt đầu bằng http:// hoặc https://.';
+      return '';
+    } catch {
+      return 'URL chưa hợp lệ. Kiểm tra địa chỉ và cổng server.';
+    }
+  }
+
+  localAction(event, checking) {
+    event.preventDefault();
+    const error = this.urlProblem(this.state.serverUrl, 'URL server local');
+    if (error) {
+      this.setState({ localInvalid: true, localMessage: error }, () => this.serverRef.current?.focus());
+      return;
+    }
+    this.setState({
+      serverUrl: this.state.serverUrl.trim().replace(/\/+$/, ''),
+      localInvalid: false,
+      localMessage: checking
+        ? 'Bản xem trước không kết nối server. Mở extension để kiểm tra kết nối thật.'
+        : 'Đã ghi nhận URL trong bản xem trước. Cấu hình extension chưa thay đổi.'
+    });
+  }
+
+  saveProvider(event) {
+    event.preventDefault();
+    const openAI = this.state.providerKind === 'openai';
+    const baseError = openAI ? this.urlProblem(this.state.baseUrl, 'API base URL') : '';
+    const modelError = openAI && !this.state.model.trim() ? 'Nhập tên model đang chạy trên server.' : '';
+    if (baseError || modelError) {
+      this.setState({ baseError, modelError, providerMessage: '' }, () => {
+        (baseError ? this.baseRef : this.modelRef).current?.focus();
+      });
+      return;
+    }
+    this.setState({
+      baseError: '', modelError: '',
+      baseUrl: this.state.baseUrl.trim().replace(/\/+$/, ''), model: this.state.model.trim(),
+      providerMessage: 'Cấu hình hợp lệ trong bản xem trước. Mở extension để lưu và dùng cho bản dịch.'
+    });
+  }
+
+  savePreferences(event) {
+    event.preventDefault();
+    const consent = Number(this.state.consentThreshold);
+    const max = Number(this.state.maxPages);
+    const invalidConsent = !Number.isInteger(consent) || consent < 1;
+    const invalidMax = !Number.isInteger(max) || max < 1;
+    if (invalidConsent || invalidMax) {
+      this.setState({ preferencesInvalid: true, preferencesMessage: 'Nhập số trang là số nguyên từ 1 trở lên.' }, () => {
+        (invalidConsent ? this.consentRef : this.maxPagesRef).current?.focus();
+      });
+      return;
+    }
+    this.setState({ preferencesInvalid: false, preferencesMessage: 'Đã ghi nhận tuỳ chọn trong bản xem trước. Cấu hình extension chưa thay đổi.' });
+  }
+
+  addSite(event) {
+    event.preventDefault();
+    const raw = this.state.newHost.trim();
+    let host = '';
+    try {
+      const url = new URL(raw.includes('://') ? raw : 'https://' + raw);
+      host = url.hostname.toLowerCase().replace(/^www\./, '');
+      if (!host || /\s/.test(raw) || !['http:', 'https:'].includes(url.protocol)) throw new Error('host');
+    } catch {
+      this.setState({ sitesMessage: 'Nhập tên miền hợp lệ, ví dụ mangadex.org.' }, () => this.hostRef.current?.focus());
+      return;
+    }
+    const previous = this.state.sites;
+    const sites = previous.filter(site => site.host !== host);
+    if (this.state.newMode !== 'auto') sites.push({ host, mode: this.state.newMode });
+    sites.sort((a, b) => a.host.localeCompare(b.host));
+    this.setState({ sites, newHost: '', undo: previous, sitesMessage: 'Đã cập nhật ' + host + ' trong bản xem trước.' });
+  }
+
+  renderVals() {
+    const s = this.state;
+    const change = (name, extra) => event => this.setState({ [name]: event.target.value, ...extra });
+    const selectTab = tab => () => this.setState({ tab });
+    return {
+      ...s,
+      accent: this.props.accent ?? '#ceb8ee',
+      connections: s.tab === 'connections', preferences: s.tab === 'preferences', readers: s.tab === 'readers',
+      showConnections: selectTab('connections'), showPreferences: selectTab('preferences'), showReaders: selectTab('readers'),
+      openAI: s.providerKind === 'openai', google: s.providerKind === 'google',
+      editServerUrl: change('serverUrl', { localMessage: '', localInvalid: false }),
+      editProviderKind: change('providerKind', { providerMessage: '', baseError: '', modelError: '', revealKey: false }),
+      editBaseUrl: change('baseUrl', { providerMessage: '', baseError: '' }),
+      editModel: change('model', { providerMessage: '', modelError: '' }),
+      editApiKey: change('apiKey', { providerMessage: '' }),
+      editVision: event => this.setState({ vision: event.target.checked, providerMessage: '' }),
+      toggleKey: () => this.setState({ revealKey: !this.state.revealKey }),
+      keyType: s.revealKey ? 'text' : 'password', keyToggleLabel: s.revealKey ? 'Ẩn API key' : 'Hiện API key',
+      blurBaseUrl: () => this.setState({ baseError: s.baseUrl.trim() ? this.urlProblem(s.baseUrl, 'API base URL') : '' }),
+      blurModel: () => this.setState({ modelError: '' }),
+      baseInvalid: Boolean(s.baseError), modelInvalid: Boolean(s.modelError),
+      baseErrorDisplay: s.baseError ? 'block' : 'none', modelErrorDisplay: s.modelError ? 'block' : 'none',
+      localMessageDisplay: s.localMessage ? 'block' : 'none', localMessageColor: s.localInvalid ? '#ffc3ca' : '#d9c1ec',
+      providerMessageDisplay: s.providerMessage ? 'block' : 'none',
+      saveLocal: event => this.localAction(event, false), checkLocal: event => this.localAction(event, true),
+      saveProvider: event => this.saveProvider(event),
+      editSourceLang: change('sourceLang', { preferencesMessage: '' }),
+      editConsentThreshold: change('consentThreshold', { preferencesMessage: '' }),
+      editMaxPages: change('maxPages', { preferencesMessage: '' }),
+      savePreferences: event => this.savePreferences(event),
+      preferencesMessageDisplay: s.preferencesMessage ? 'block' : 'none',
+      preferencesMessageColor: s.preferencesInvalid ? '#ffc3ca' : '#e4cfee',
+      editHost: change('newHost', { sitesMessage: '' }), editNewMode: change('newMode'),
+      addSite: event => this.addSite(event),
+      emptySites: s.sites.length === 0, hasSites: s.sites.length > 0,
+      sitesMessageDisplay: s.sitesMessage ? 'flex' : 'none', canUndo: s.undo !== null,
+      sites: s.sites.map(site => ({
+        ...site,
+        selectLabel: 'Cách đọc của ' + site.host,
+        removeLabel: 'Xoá ' + site.host,
+        change: event => {
+          const mode = event.target.value;
+          const previous = this.state.sites;
+          const sites = mode === 'auto'
+            ? previous.filter(item => item.host !== site.host)
+            : previous.map(item => item.host === site.host ? { ...item, mode } : item);
+          this.setState({ sites, undo: previous, sitesMessage: 'Đã đổi cách đọc trong bản xem trước.' });
+        },
+        remove: () => this.setState({ sites: this.state.sites.filter(item => item.host !== site.host), undo: this.state.sites, sitesMessage: 'Đã xoá ' + site.host + ' khỏi bản xem trước.' })
+      })),
+      resetSites: () => this.setState({ sites: [], undo: this.state.sites, sitesMessage: 'Đã xoá danh sách trong bản xem trước.' }),
+      undoSites: () => this.setState({ sites: this.state.undo ?? this.state.sites, undo: null, sitesMessage: 'Đã khôi phục danh sách trong bản xem trước.' }),
+      serverRef: this.serverRef, baseRef: this.baseRef, modelRef: this.modelRef,
+      consentRef: this.consentRef, maxPagesRef: this.maxPagesRef, hostRef: this.hostRef
+    };
+  }
+}
+</script>
+</body>
+</html>

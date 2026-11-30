@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture: hostile reader CSS</title>
+    <script>
+      // Reader-site CSS that broke the light-DOM UI in Investigation B, chosen by
+      // ?v=. Injected while the head parses, so it is in force before the content
+      // script mounts anything, as a real site's stylesheet would be. "overlay"
+      // is the clean page: the test appends that overlay itself, after the pill
+      // exists, the way a popunder click-catcher arrives.
+      (() => {
+        const CSS = {
+          clean: "",
+          overlay: "",
+          // Tailwind v3.4 preflight (unlayered; v4 puts it in @layer base, which
+          // loses to any unlayered sheet, so v3 is the stricter case).
+          tailwind: `
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}
+html,:host{line-height:1.5;-webkit-text-size-adjust:100%;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif;font-feature-settings:normal;-webkit-tap-highlight-color:transparent}
+body{margin:0;line-height:inherit}
+h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}
+a{color:inherit;text-decoration:inherit}
+button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}
+button,select{text-transform:none}
+button,input:where([type='button']),input:where([type='reset']),input:where([type='submit']){-webkit-appearance:button;background-color:transparent;background-image:none}
+blockquote,dl,dd,h1,h2,h3,h4,h5,h6,hr,figure,p,pre{margin:0}
+dialog{padding:0}
+textarea{resize:vertical}
+button,[role="button"]{cursor:pointer}
+:disabled{cursor:default}
+img,svg,video,canvas,audio,iframe,embed,object{display:block;vertical-align:middle}
+img,video{max-width:100%;height:auto}
+[hidden]:where(:not([hidden="until-found"])){display:none}`,
+          // Bootstrap 5.3 reboot (core rules).
+          bootstrap: `
+:root{--bs-body-font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--bs-body-font-size:1rem;--bs-body-line-height:1.5;--bs-body-color:#212529;--bs-body-bg:#fff}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;font-family:var(--bs-body-font-family);font-size:var(--bs-body-font-size);line-height:var(--bs-body-line-height);color:var(--bs-body-color);background-color:var(--bs-body-bg);-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:rgba(0,0,0,0)}
+p{margin-top:0;margin-bottom:1rem}
+img,svg{vertical-align:middle}
+button{border-radius:0}
+button:focus:not(:focus-visible){outline:0}
+button,input,optgroup,select,textarea{margin:0;font-family:inherit;font-size:inherit;line-height:inherit}
+button,select{text-transform:none}
+[type=button],[type=reset],[type=submit],button{-webkit-appearance:button}
+[type=button]:not(:disabled),[type=reset]:not(:disabled),[type=submit]:not(:disabled),button:not(:disabled){cursor:pointer}
+textarea{resize:vertical}
+[hidden]{display:none!important}`,
+          // A transformed body or root is the containing block of every fixed
+          // element in it.
+          "body-transform": "body{transform:translateZ(0)}",
+          "html-transform": "html{transform:translateZ(0)}",
+          // Defeats any inline display:none on a light-DOM div.
+          "div-flex": "div{display:flex !important}",
+          // App-shell rule; no !important.
+          "body-div-h100": "html,body{height:100%}body>div{height:100%}",
+          // Ad-slot collapse.
+          "div-empty": "div:empty{display:none}",
+          "dark": "html{color-scheme:dark;color:#fff;background:#121212}",
+        };
+        const v = new URLSearchParams(location.search).get("v") ?? "clean";
+        const style = document.createElement("style");
+        style.textContent = CSS[v] ?? "";
+        document.head.appendChild(style);
+      })();
+    </script>
+  </head>
+  <body>
+    <p id="label" style="margin:0 0 8px;font:14px/20px sans-serif">fixture: hostile</p>
+    <script>
+      document.getElementById("label").textContent += ` (${new URLSearchParams(location.search).get("v") ?? "clean"})`;
+    </script>
+    <img src="/page/1.png" width="800" height="1200" alt="trang 1" />
+    <!-- A long strip: room to scroll the page under the fixed UI. -->
+    <div id="spacer" style="height:2000px" aria-hidden="true"></div>
+  </body>
+</html>

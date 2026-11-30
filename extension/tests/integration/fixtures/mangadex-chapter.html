@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture: MangaDex single-page reader</title>
+    <style>
+      body { margin: 0; }
+      .page { display: block; width: 800px; height: 1200px; }
+    </style>
+  </head>
+  <body>
+    <!-- Synthesised bitmap pages, never commercial art. MangaDex mounts every
+         preload as an <img> whose src is a blob: URL, but only the current page
+         is displayed; the rest have a real decoded bitmap and a 0x0 box. -->
+    <div id="reader">
+      <img id="p2" class="page" alt="2-d3aa48852429c684262c74ae0bdd55b73d445e05e158de9085850436c4fd84c5.jpg" width="800" height="1200" />
+      <img id="p3" class="page" alt="3-de0f4b5fcccb72620468eb3cef39c4ebf0f84e4732dfa5b81ce6bf6cdd9f8cd4.jpg" width="800" height="1200" style="display: none" />
+      <img id="p4" class="page" alt="4-6cbf0c24868843ff58ae576d692d10ce4030142f19b437b5d1142ae8054fd57f.jpg" width="800" height="1200" style="display: none" />
+    </div>
+    <script>
+      const UUID = "73869838-8ca3-427a-9f93-77559789d3f9";
+
+      async function load(id, visible) {
+        const img = document.getElementById(id);
+        const res = await fetch(`/page/800x1200.png?${id}`);
+        img.src = URL.createObjectURL(await res.blob());
+        await img.decode();
+        img.style.display = visible ? "block" : "none";
+        return img;
+      }
+
+      async function mountPreload(id) {
+        const img = document.createElement("img");
+        img.id = id;
+        img.className = "page";
+        img.alt = `${id.slice(1)}-${"5".repeat(64)}.jpg`;
+        img.width = 800;
+        img.height = 1200;
+        img.style.display = "none";
+        document.getElementById("reader").append(img);
+        const res = await fetch(`/page/800x1200.png?${id}`);
+        img.src = URL.createObjectURL(await res.blob());
+        await img.decode();
+        return img;
+      }
+
+      async function addLazy() {
+        const img = document.createElement("img");
+        img.id = "lazy";
+        img.alt = "page lazy";
+        img.setAttribute("data-src", "/page/800x1200.png?lazy");
+        img.style.display = "none";
+        document.getElementById("reader").append(img);
+        return img;
+      }
+
+      window.__mx = {
+        ready: (async () => {
+          const lazyOnly = new URLSearchParams(location.search).has("lazy");
+          history.replaceState(null, "", `/chapter/${UUID}/2`);
+          if (lazyOnly) {
+            addLazy();
+            return;
+          }
+          await load("p2", true);
+          await load("p3", false);
+          await load("p4", false);
+        })(),
+        // Same chapter, next page: MangaDex pushes /chapter/<uuid>/3 and mounts
+        // one more decoded preload. Only CSS visibility changes for old pages.
+        next: async () => {
+          history.pushState(null, "", `/chapter/${UUID}/3`);
+          document.getElementById("p2").style.display = "none";
+          document.getElementById("p3").style.display = "block";
+          await mountPreload("p5");
+        },
+        back: () => {
+          history.pushState(null, "", `/chapter/${UUID}/2`);
+          document.getElementById("p3").style.display = "none";
+          document.getElementById("p2").style.display = "block";
+        },
+        otherChapter: () => {
+          history.pushState(null, "", "/chapter/11111111-1111-1111-1111-111111111111/1");
+        },
+        // A reader that reuses one node: the old image is gone, a fresh node
+        // points at the same site blob URL.
+        remount: async (id) => {
+          const old = document.getElementById(id);
+          const site = old.getAttribute("data-mt-original-src") || old.src;
+          const copy = old.cloneNode(false);
+          copy.removeAttribute("data-mt-state");
+          copy.removeAttribute("data-mt-blob");
+          copy.removeAttribute("data-mt-original-src");
+          copy.src = site;
+          copy.style.display = "block";
+          old.replaceWith(copy);
+          return copy;
+        },
+        // MangaDex can recreate the visible node while keeping the translated
+        // bitmap and alt hash but dropping extension bookkeeping.
+        cloneVisible: (id) => {
+          const old = document.getElementById(id);
+          const copy = old.cloneNode(true);
+          for (const attr of ["data-mt-state", "data-mt-blob", "data-mt-original-src", "data-mt-original-srcset"]) {
+            copy.removeAttribute(attr);
+          }
+          copy.src = old.src;
+          copy.style.display = "block";
+          old.replaceWith(copy);
+          return copy;
+        },
+        // An unrelated banner: junk alt keeps it out of discovery, and its
+        // delayed load arrives while a batch is already running.
+        stageAd: () => {
+          const img = document.createElement("img");
+          img.id = "ad";
+          img.alt = "sticker";
+          img.width = 500;
+          img.height = 700;
+          img.src = "/page/800x1200.png?ad";
+          document.body.append(img);
+        },
+        // Unknown-size lazy page: no bitmap yet, so no natural size and no box.
+        lazy: addLazy,
+        // The lazy loader publishes the real bitmap later, on the same node.
+        loadLazy: async () => {
+          const img = document.getElementById("lazy");
+          const res = await fetch("/page/800x1200.png?lazy");
+          img.src = URL.createObjectURL(await res.blob());
+          await img.decode();
+          return img;
+        },
+        // Site replaces the art on an already-handled node. A blob: src is the
+        // site's own, not the extension's applied blob.
+        newArt: async (id) => {
+          const img = document.getElementById(id);
+          const res = await fetch(`/page/800x1200.png?new-${id}`);
+          img.src = URL.createObjectURL(await res.blob());
+          await img.decode();
+          return img.src;
+        },
+        // Same node, different page: the old request is still in flight.
+        reuseFrom: (id, fromId) => {
+          const img = document.getElementById(id);
+          img.src = document.getElementById(fromId).src;
+          return img.src;
+        },
+      };
+    </script>
+  </body>
+</html>
