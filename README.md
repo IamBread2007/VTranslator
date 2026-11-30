@@ -391,7 +391,7 @@ là bản mới không có hiệu lực:
 
 ## Bản quyền và ghi nhận
 
-- Mã nguồn của dự án này được phát hành theo giấy phép **MIT** — xem file [`LICENSE`](LICENSE).
+- Mã nguồn của dự án này được phát hành theo giấy phép **Apache License 2.0 kèm Commons Clause** — xem file [`LICENSE`](LICENSE). Bạn được tự do đọc, tham khảo, sửa và dùng phi thương mại; **không được bán** phần mềm hoặc dịch vụ (hosting/tư vấn) mà giá trị của nó đến từ phần mềm này, trừ khi có giấy phép thương mại riêng. Lưu ý: vì có Commons Clause nên đây không còn là giấy phép open-source theo định nghĩa chặt của OSI.
 - Dự án tham khảo thiết kế của [zyddnys/manga-image-translator](https://github.com/zyddnys/manga-image-translator) (GPL-3.0) nhưng **không sao chép mã nguồn** từ dự án đó.
 - Phông chữ đi kèm (Patrick Hand, Bangers, Be Vietnam Pro) theo giấy phép **SIL Open Font License 1.1** — xem `extension/fonts/OFL.txt`.
 - Các model AI và thư viện bên thứ ba (ví dụ model phát hiện khung thoại của ogkalu, manga-ocr, PaddleOCR) có giấy phép riêng. Kiểm tra giấy phép của từng phần khi bạn tái phân phối.
