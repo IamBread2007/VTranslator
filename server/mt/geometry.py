@@ -1,4 +1,9 @@
+import numpy as np
+
 from .schemas import Box
+
+# Detector class id for text drawn over artwork; see detector.LABELS.
+TEXT_FREE_LABEL = 2
 
 
 def tile_ranges(width: int, height: int) -> list[tuple[int, int]]:
@@ -55,22 +60,156 @@ def _union(a: Box, b: Box) -> Box:
 IOMIN_THR = 0.75
 
 
-def merge_boxes(
-    found: list[tuple[Box, int, float]], iou_thr: float = 0.5
+# A suppressed free-text proposal comes back only when it still owns this many
+# ink pixels that no winning box covers.
+FREE_TEXT_MIN_INK = 12
+# A wide free-text winner splits only on a real internal gutter: a gap of at
+# least this many pixels and this share of the width, ink on both sides, and
+# two separate rows of text shared across it.
+FREE_TEXT_SPLIT_MIN_GAP = 12
+FREE_TEXT_SPLIT_GAP_FRAC = 0.05
+FREE_TEXT_SPLIT_MIN_SPAN_FRAC = 0.2
+FREE_TEXT_SPLIT_MIN_H = 32
+FREE_TEXT_SPLIT_ASPECT = 1.25
+FREE_TEXT_BAND_MIN_H = 3
+FREE_TEXT_BAND_MIN_COUNT = 2
+
+
+def _ink_roi(ink: np.ndarray, box: Box) -> np.ndarray:
+    """Mask view under `box`; NumPy clamps the far extents to the page."""
+    return ink[
+        max(0, box.y) : max(0, box.y + box.h),
+        max(0, box.x) : max(0, box.x + box.w),
+    ]
+
+
+def _match(
+    kept: list[tuple[Box, int, float]], box: Box, label: int, iou_thr: float
+) -> int | None:
+    """Index of the first same-class box overlapping `box`, or None."""
+    for i, (other, other_label, _) in enumerate(kept):
+        if other_label == label and (
+            _iou(box, other) > iou_thr or _iomin(box, other) >= IOMIN_THR
+        ):
+            return i
+    return None
+
+
+def _recover_free_text(
+    kept: list[tuple[Box, int, float]],
+    suppressed: list[tuple[Box, int, float]],
+    ink: np.ndarray,
+    iou_thr: float,
 ) -> list[tuple[Box, int, float]]:
-    """Per-class merge: same-class boxes that overlap (IoU > thr or IoMin >= 0.75)
-    collapse into their union, keeping the highest score."""
-    kept: list[tuple[Box, int, float]] = []
-    for box, label, score in sorted(found, key=lambda t: -t[2]):
-        for i, (kbox, lbl, ksc) in enumerate(kept):
-            if lbl == label and (
-                _iou(box, kbox) > iou_thr or _iomin(box, kbox) >= IOMIN_THR
-            ):
-                kept[i] = (_union(kbox, box), lbl, ksc)
-                break
-        else:
-            kept.append((box, label, score))
+    """Recover free-text proposals NMS suppressed but whose ink no free winner owns.
+
+    Only free-text winners are cleared: a bubble container's ink is not theirs
+    to claim. A suppressed proposal with unclaimed ink is consolidated with
+    every same-class winner it matches into one union at the max score,
+    rechecked as it grows, so the missing line survives exactly once.
+    """
+    remaining = ink.copy()
+    for box, label, _ in kept:
+        if label == TEXT_FREE_LABEL:
+            _ink_roi(remaining, box)[:] = 0
+    for box, label, score in suppressed:
+        if np.count_nonzero(_ink_roi(remaining, box)) < FREE_TEXT_MIN_INK:
+            continue
+        while (i := _match(kept, box, label, iou_thr)) is not None:
+            other, _, previous = kept.pop(i)
+            box = _union(box, other)
+            score = max(score, previous)
+        _ink_roi(remaining, box)[:] = 0
+        kept.append((box, label, score))
+    kept.sort(key=lambda t: -t[2])
     return kept
+
+
+def _shared_text_bands(roi: np.ndarray, cut: int) -> int:
+    """Full-width text rows grouped into bands of 3+ rows shared across `cut`."""
+    left = roi[:, :cut].any(axis=1)
+    right = roi[:, cut:].any(axis=1)
+    shared = left & right
+    edges = np.flatnonzero(np.diff(np.r_[False, shared, False])).reshape(-1, 2)
+    # Runs belong to the same line until a row is blank on both sides.
+    band = np.cumsum(~(left | right))
+    return len({band[a] for a, b in edges if b - a >= FREE_TEXT_BAND_MIN_H})
+
+
+def _split_free_text(
+    box: Box, label: int, score: float, ink: np.ndarray
+) -> list[tuple[Box, int, float]]:
+    """Split one wide free-text winner on its widest internal blank gutter.
+
+    Measured on the page-clipped ROI; the halves keep the original outer
+    bounds, y/h, label and score, with a quarter of the gap as inner padding.
+    Otherwise the box is returned untouched.
+    """
+    roi = _ink_roi(ink, box)
+    height, width = roi.shape
+    whole = [(box, label, score)]
+    if width < FREE_TEXT_SPLIT_ASPECT * height or height < FREE_TEXT_SPLIT_MIN_H:
+        return whole
+    cols = np.flatnonzero(roi.any(axis=0))
+    if len(cols) < 2:
+        return whole
+    runs = np.diff(cols) - 1
+    k = int(np.argmax(runs))
+    gap = int(runs[k])
+    if gap < max(FREE_TEXT_SPLIT_MIN_GAP, FREE_TEXT_SPLIT_GAP_FRAC * width):
+        return whole
+    cut = int(cols[k]) + 1
+    left_span = int(cols[k]) - int(cols[0]) + 1
+    right_span = int(cols[-1]) - int(cols[k + 1]) + 1
+    if min(left_span, right_span) < FREE_TEXT_SPLIT_MIN_SPAN_FRAC * width:
+        return whole
+    if _shared_text_bands(roi, cut) < FREE_TEXT_BAND_MIN_COUNT:
+        return whole
+    pad = gap // 4
+    x0 = max(0, box.x)
+    right_x = x0 + int(cols[k + 1]) - pad
+    return [
+        (Box(x=box.x, y=box.y, w=x0 + cut + pad - box.x, h=box.h), label, score),
+        (Box(x=right_x, y=box.y, w=box.x + box.w - right_x, h=box.h), label, score),
+    ]
+
+
+def merge_boxes(
+    found: list[tuple[Box, int, float]],
+    iou_thr: float = 0.5,
+    *,
+    free_text_ink: np.ndarray | None = None,
+) -> list[tuple[Box, int, float]]:
+    """Per-class merge of detector proposals.
+
+    Every class but free text unions same-class boxes that overlap (IoU > thr
+    or IoMin >= 0.75), keeping the highest score. Free text is NMS instead: a
+    broad weak proposal can enclose several strong lines, and unioning would
+    swallow them. With `free_text_ink`, suppressed proposals recover ink no
+    free winner owns, and wide winners split on a real internal gutter.
+    """
+    kept: list[tuple[Box, int, float]] = []
+    suppressed: list[tuple[Box, int, float]] = []
+    for box, label, score in sorted(found, key=lambda t: -t[2]):
+        match = _match(kept, box, label, iou_thr)
+        if match is None:
+            kept.append((box, label, score))
+        elif label == TEXT_FREE_LABEL:
+            suppressed.append((box, label, score))
+        else:
+            kbox, lbl, ksc = kept[match]
+            kept[match] = (_union(kbox, box), lbl, ksc)
+    if free_text_ink is None:
+        return kept
+    if suppressed:
+        kept = _recover_free_text(kept, suppressed, free_text_ink, iou_thr)
+    out: list[tuple[Box, int, float]] = []
+    for box, label, score in kept:
+        if label == TEXT_FREE_LABEL:
+            out.extend(_split_free_text(box, label, score, free_text_ink))
+        else:
+            out.append((box, label, score))
+    return out
 
 
 # Fragments split by a seam are separated by a thin horizontal gap inside the

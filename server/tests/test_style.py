@@ -340,3 +340,36 @@ def test_style_accepts_supported_angle_boundaries(angle):
 def test_style_rejects_nonfinite_or_out_of_range_angles(angle):
     with pytest.raises(ValidationError):
         Style.model_validate({**_style_payload(), "angle_deg": angle})
+
+
+def _boxed_page(size, box):
+    img = Image.new("RGB", size, (255, 255, 255))
+    ImageDraw.Draw(img).rectangle(
+        (box.x, box.y, box.x + box.w - 1, box.y + box.h - 1), outline=(0, 0, 0)
+    )
+    return img
+
+
+@pytest.mark.parametrize(
+    ("kind", "box", "source", "expected"),
+    [
+        # Short tall SFX: free text taller than 8% of the page is a shout.
+        ("text_free", Box(x=0, y=0, w=120, h=60), "ドン", "shout"),
+        # Short small heading: free text that is small on the page stays dialogue.
+        ("text_free", Box(x=0, y=0, w=120, h=20), "Heading", "dialogue"),
+        # White speech bubble.
+        ("text_bubble", Box(x=0, y=0, w=120, h=60), "Speech", "dialogue"),
+        # Two lines with 12-19 alphanumerics: narration only because it is
+        # multi-line, exercising the line rule rather than the 20-char one.
+        (
+            "text_free",
+            Box(x=0, y=0, w=200, h=120),
+            "first row\nsecond",
+            "narration",
+        ),
+    ],
+)
+def test_font_role_pins(kind, box, source, expected):
+    img = _boxed_page((300, 300), box)
+    style = estimate_style(img, box, kind, source.count("\n") + 1, source=source)
+    assert style.font == expected

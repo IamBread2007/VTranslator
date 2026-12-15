@@ -4,11 +4,12 @@ import torch
 from PIL import Image
 from transformers import AutoImageProcessor, AutoModelForObjectDetection
 
-from .geometry import merge_boxes, stitch_tile_seams, tile_ranges
+from .geometry import TEXT_FREE_LABEL, merge_boxes, stitch_tile_seams, tile_ranges
+from .inpaint import stroke_mask
 from .schemas import Box
 
 MODEL_ID = "ogkalu/comic-text-and-bubble-detector"
-LABELS = {0: "bubble", 1: "text_bubble", 2: "text_free"}
+LABELS = {0: "bubble", 1: "text_bubble", TEXT_FREE_LABEL: "text_free"}
 
 
 class ComicDetector:
@@ -45,4 +46,10 @@ class ComicDetector:
             (nxt[0], prev[1]) for prev, nxt in pairwise(ranges) if prev[1] > nxt[0]
         ]
         stitched = stitch_tile_seams(found, seams=seams)
-        return [(b, LABELS[lbl], s) for b, lbl, s in merge_boxes(stitched, iou_thr=0.5)]
+        # One stroke mask for all free-text proposals: NMS needs ink evidence
+        # to recover a line only a suppressed proposal saw, and to split a wide
+        # proposal spanning two columns.
+        free_boxes = [b for b, lbl, _ in stitched if lbl == TEXT_FREE_LABEL]
+        ink = stroke_mask(img, free_boxes) if free_boxes else None
+        merged = merge_boxes(stitched, iou_thr=0.5, free_text_ink=ink)
+        return [(b, LABELS[lbl], s) for b, lbl, s in merged]

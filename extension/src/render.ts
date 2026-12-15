@@ -8,8 +8,7 @@ export const FONT_FILES: Record<Block["style"]["font"], string> = {
   narration: HUD_FONT_REGULAR,
 };
 
-// Narration draws at weight 700; without the real bold face the browser
-// synthesises faux-bold, so ship it alongside the regular weight.
+// Centered narration uses the real bold face; prose uses the regular face.
 const BOLD_FILE = HUD_FONT_BOLD;
 
 export const FAMILY: Record<Block["style"]["font"], string> = {
@@ -159,12 +158,14 @@ export async function renderPage(
   for (const block of blocks) {
     const { font, color, stroke_color, stroke_width } = block.style;
     const family = FAMILY[font];
-    const weight = font === "narration" ? 700 : 400;
     const { minPx, maxPx } = fontBounds(block);
     const r = block.render_box;
     const degrees = block.style.angle_deg ?? 0;
     const angle = Number.isFinite(degrees) && Math.abs(degrees) <= 45 ? degrees * Math.PI / 180 : 0;
     const hasContour = Boolean(block.slice_widths?.length);
+    // Only upright, rectangular free narration is a left-aligned paragraph.
+    const paragraph = block.kind === "text_free" && font === "narration" && !angle && !hasContour;
+    const weight = font === "narration" && !paragraph ? 700 : 400;
     // Horizontal contour slices cannot be rotated; use their narrowest safe span.
     const limitW = angle && hasContour
       ? r.w * Math.min(...block.slice_widths!.map(w => Math.max(0, Math.min(1, w))))
@@ -189,24 +190,26 @@ export async function renderPage(
     const lineH = fit.fontPx * fit.lineHeight;
     let y = r.y + (r.h - fit.lines.length * lineH) / 2 + fit.fontPx;
     let x = r.x + r.w / 2;
-    ctx.textAlign = "center";
+    ctx.textAlign = paragraph ? "left" : "center";
     ctx.textBaseline = "alphabetic";
     ctx.lineJoin = "round";
-    if (angle) {
+    if (angle || paragraph) {
       const metrics = fit.lines.map(line => ctx.measureText(line));
       const top = Math.min(...metrics.map((m, i) => i * lineH - m.actualBoundingBoxAscent));
       const bottom = Math.max(...metrics.map((m, i) => i * lineH + m.actualBoundingBoxDescent));
-      const halfWidth = Math.max(...metrics.map(m => Math.max(m.actualBoundingBoxLeft, m.actualBoundingBoxRight)));
+      const left = Math.max(...metrics.map(m => m.actualBoundingBoxLeft));
+      const right = Math.max(...metrics.map(m => m.actualBoundingBoxRight));
+      const width = paragraph ? left + right : 2 * Math.max(left, right);
       const stroke = stroke_color !== color ? Math.max(0, stroke_width) : 0;
       const inkScale = Math.max(0, Math.min(1, rotationScale(
-        2 * (halfWidth + stroke + 1), bottom - top + 2 * (stroke + 1), limitW, r.h, angle, ellipse,
+        width + 2 * (stroke + 1), bottom - top + 2 * (stroke + 1), limitW, r.h, angle, ellipse,
       )));
       overflow ||= fit.fontPx * inkScale < 8;
       ctx.save();
-      ctx.translate(x, r.y + r.h / 2);
+      ctx.translate(paragraph ? r.x : x, r.y + r.h / 2);
       ctx.rotate(angle);
       ctx.scale(inkScale, inkScale);
-      x = 0;
+      x = paragraph ? left + stroke + 1 : 0;
       y = -(top + bottom) / 2;
     }
     if (overflow) opts.onOverflow?.(block.id, minPx);
@@ -220,7 +223,7 @@ export async function renderPage(
       ctx.fillText(line, x, y);
       y += lineH;
     }
-    if (angle) ctx.restore();
+    if (angle || paragraph) ctx.restore();
   }
   return canvas.convertToBlob({ type: "image/png" });
 }

@@ -57,7 +57,8 @@ from .translator import (
 # v11: border strokes are told apart from thick glyphs by shape, so v10 entries
 #     can hold titles and SFX that were never erased.
 # v12: bubble-aware order and measured typography make v11 perception stale.
-PIPELINE_VERSION = "12"
+# v13: free-text NMS/recovery/split and prose narration make v12 perception stale.
+PIPELINE_VERSION = "13"
 BUBBLE_SHRINK = 0.12
 # Two text boxes in one bubble are separate speeches when the empty space between
 # them exceeds this share of the bubble on some axis. Columns of one speech sit
@@ -458,7 +459,12 @@ class Pipeline:
         for idx in order:
             box, kind, text, _parent = groups[idx]
             styles[idx] = self.style_estimator(
-                page, box, kind, text.count("\n") + 1, mask_roi=page_mask
+                page,
+                box,
+                kind,
+                text.count("\n") + 1,
+                mask_roi=page_mask,
+                source=text,
             )
 
         if read:

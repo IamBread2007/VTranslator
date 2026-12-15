@@ -14,6 +14,7 @@ from mt.config import Settings
 from mt.ocr import OcrResult
 from mt.pipeline import ImageTooLargeError, Pipeline, UnsupportedImageError
 from mt.schemas import Box, GlossaryEntry, LlmOptions, Style, TranslateOptions
+from mt.style import estimate_style
 from mt.translator import LlmTranslator, TranslationError
 
 
@@ -166,7 +167,7 @@ def test_detected_but_unreadable_text_warns(tmp_path):
 def test_style_is_measured_before_inpaint(tmp_path):
     seen = {}
 
-    def style_fn(page, box, kind, line_count, mask_roi=None):
+    def style_fn(page, box, kind, line_count, mask_roi=None, source=""):
         seen["pixel"] = page.getpixel((0, 0))
         return fake_style()
 
@@ -244,8 +245,6 @@ def test_artwork_inside_a_read_bubble_is_dropped(tmp_path):
 
 
 def test_style_reads_glyphs_not_the_bubble_fill(tmp_path):
-    from mt.style import estimate_style
-
     img = Image.new("RGB", (300, 300), "white")
     draw = ImageDraw.Draw(img)
     draw.rectangle((20, 20, 280, 280), fill=(180, 180, 180))
@@ -266,6 +265,24 @@ def test_style_reads_glyphs_not_the_bubble_fill(tmp_path):
     # Hairline glyphs on a grey bubble: a grown mask samples the fill and the
     # text mounts almost invisible, so the style mask must be undilated.
     assert int(b.style.color[1:3], 16) < 40, b.style.color
+
+
+def test_long_flat_free_text_is_narration_with_source_intact(tmp_path):
+    prose = "A single long line of prose with no newline at all"
+
+    class ProseOcr:
+        def read(self, crop):
+            return OcrResult(text=prose, confidence=0.9)
+
+    det = FakeDet([(Box(x=20, y=20, w=220, h=40), "text_free", 0.9)])
+    r = make_pipeline(
+        tmp_path, detector=det, ocr=ProseOcr(), style_estimator=estimate_style
+    ).run(_png(), TranslateOptions(source_lang="ja"))
+    [b] = r.blocks
+    # RapidOCR flattens lines, so the style decision must come from the source
+    # text itself, and the block must keep that source unchanged.
+    assert b.style.font == "narration"
+    assert b.source == prose
 
 
 def test_missing_translation_falls_back_to_source(tmp_path):
@@ -797,7 +814,7 @@ def test_nested_bubble_does_not_merge_with_outer_bubble_speech(tmp_path):
     assert r.blocks[0].render_box == Box(x=218, y=68, w=114, h=114)
 
 
-def test_v11_perception_is_recomputed_before_translation(tmp_path, monkeypatch):
+def test_v12_perception_is_recomputed_before_translation(tmp_path, monkeypatch):
     class OldOcr:
         def read(self, crop):
             return OcrResult(text="Old perception", confidence=0.9)
@@ -805,7 +822,7 @@ def test_v11_perception_is_recomputed_before_translation(tmp_path, monkeypatch):
     opts = TranslateOptions(source_lang="ja")
     data = _png()
     with monkeypatch.context() as old_version:
-        old_version.setattr(pipeline_module, "PIPELINE_VERSION", "11")
+        old_version.setattr(pipeline_module, "PIPELINE_VERSION", "12")
         old = make_pipeline(tmp_path, ocr=OldOcr()).run(data, opts)
     assert old.blocks[0].source == "Old perception"
 

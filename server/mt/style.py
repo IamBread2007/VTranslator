@@ -199,12 +199,15 @@ def estimate_style(
     kind: str,
     line_count: int,
     mask_roi: np.ndarray | None = None,
+    *,
+    source: str = "",
 ) -> Style:
     """Estimate text style from the ORIGINAL (not inpainted) page.
 
     With `mask_roi` (text pixels in page coordinates), the glyph colour comes from
     the mask rather than k-means over the whole crop, so a bubble's fill or outline
     does not dilute the text colour. K-means remains the fallback for no mask.
+    `source` is the OCR text, used to tell prose from an SFX shout.
     """
     x0, y0 = max(box.x, 0), max(box.y, 0)
     x1, y1 = min(box.x + box.w, page.width), min(box.y + box.h, page.height)
@@ -246,9 +249,20 @@ def estimate_style(
 
     font_px = int(min(max(box.h / max(line_count, 1) * 0.8, 12), 72))
 
+    alnum = sum(ch.isalnum() for ch in source)
+    # RapidOCR flattens lines into one string, so prose is recognised from the
+    # text itself: a long horizontal free-text run, or several lines with
+    # enough letters, is narration rather than an SFX shout.
+    prose = (
+        kind == "text_free"
+        and box.w >= box.h
+        and (alnum >= 20 or (line_count >= 2 and alnum >= 12))
+    )
     bg_white = bool(np.all(bg == 255.0))
     if kind == "text_bubble" and not bg_white:
         # v1: rectangle-shape check skipped; non-white bubble → narration box.
+        font = "narration"
+    elif prose:
         font = "narration"
     elif kind == "text_free" and box.h > 0.08 * page.height:
         font = "shout"

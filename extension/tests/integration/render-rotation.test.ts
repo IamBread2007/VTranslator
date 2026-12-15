@@ -33,6 +33,11 @@ function block(id: number, angle: number, y: number): Block {
   };
 }
 
+/** An upright block of `kind`; the box keeps the shared x=60, w=500 shape. */
+function upright(id: number, y: number, kind: Block["kind"], translation: string): Block {
+  return { ...block(id, 0, y), kind, translation };
+}
+
 async function render(blocks: Block[]) {
   return page.evaluate(async ({ background, blocks }) => {
     const result = await chrome.runtime.sendMessage({ type: "render", inpaintedB64: background, blocks });
@@ -103,5 +108,51 @@ describe("rotated text pixels in the service worker", () => {
     expect(result.stats[0].count).toBeGreaterThan(100);
     expect(result.stats[0].outside).toBe(0);
     expect(result.stats[0].angle).toBeGreaterThan(25);
+  });
+});
+
+describe("prose alignment pixels in the service worker", () => {
+  // Same box width and narration role: only kind and wrapping may differ, so a
+  // deviation from the free block's left edge is the alignment itself.
+  it("starts free narration at its left edge and keeps a narration bubble centred", async () => {
+    const result = await render([
+      upright(1, 30, "text_free", "Mi"),
+      upright(2, 280, "text_bubble", "Mi"),
+    ]);
+    const [free, speech] = result.stats;
+    expect(free.count).toBeGreaterThan(50);
+    expect(speech.count).toBeGreaterThan(50);
+    expect(Math.abs(free.left - 60)).toBeLessThanOrEqual(10);
+    expect(Math.abs((speech.left + speech.right) / 2 - 310)).toBeLessThanOrEqual(16);
+    expect(free.outside).toBe(0);
+    expect(speech.outside).toBe(0);
+    expect(result.overflows).toEqual([]);
+  });
+
+  it("lays a real Vietnamese paragraph out from its left edge", async () => {
+    const prose = upright(
+      1,
+      30,
+      "text_free",
+      "Khi tỉnh dậy, trời đã tối. Những vì sao lấp lánh trên bầu trời, và tôi biết mình đã ngủ quên ở đây.",
+    );
+    const result = await render([prose]);
+    const [paragraph] = result.stats;
+    expect(paragraph.count).toBeGreaterThan(300);
+    expect(Math.abs(paragraph.left - 60)).toBeLessThanOrEqual(10);
+    expect(paragraph.outside).toBe(0);
+    expect(result.overflows).toEqual([]);
+  });
+
+  it("keeps non-narration free text centred", async () => {
+    const title = upright(1, 30, "text_free", "HH");
+    title.style.font = "dialogue";
+    const effect = upright(2, 280, "text_free", "HH");
+    effect.style.font = "shout";
+    const result = await render([title, effect]);
+    for (const ink of result.stats) {
+      expect(ink.count).toBeGreaterThan(50);
+      expect(Math.abs((ink.left + ink.right) / 2 - 310)).toBeLessThanOrEqual(16);
+    }
   });
 });
