@@ -27,6 +27,19 @@ describe("normalizeHost", () => {
 
   it("is empty for input with no host at all", () => {
     expect(normalizeHost("")).toBe("");
+    expect(normalizeHost("   ")).toBe("");
+    expect(normalizeHost("https://")).toBe("");
+  });
+
+  it("extracts the host from a pasted URL, path or port", () => {
+    expect(normalizeHost("https://mangadna.com")).toBe("mangadna.com");
+    expect(normalizeHost("http://www.MangaDex.org/chapter/1?x=1")).toBe(
+      "mangadex.org",
+    );
+    expect(normalizeHost("mangadna.com/manga/solo-leveling")).toBe(
+      "mangadna.com",
+    );
+    expect(normalizeHost("http://127.0.0.1:8080")).toBe("127.0.0.1");
   });
 });
 

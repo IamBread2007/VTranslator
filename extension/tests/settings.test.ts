@@ -116,6 +116,15 @@ describe("readerModes storage", () => {
     expect((await loadSettings()).readerModes).toEqual({ "mangadex.org": "paged" });
   });
 
+  it("normalises a pasted full URL so the entry still matches the reader", async () => {
+    await chrome.storage.sync.set({
+      readerModes: { "https://mangadna.com": "vertical-scroll" },
+    });
+    expect((await loadSettings()).readerModes).toEqual({
+      "mangadna.com": "vertical-scroll",
+    });
+  });
+
   it("survives a readerModes value that is not an object", async () => {
     await chrome.storage.sync.set({ readerModes: "paged" });
     expect((await loadSettings()).readerModes).toEqual({});

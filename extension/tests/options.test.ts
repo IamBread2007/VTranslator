@@ -128,6 +128,30 @@ afterEach(() => {
   window.history.replaceState(null, "", window.location.pathname);
 });
 
+describe("reader modes form", () => {
+  it("normalises a pasted full URL before storing the reader", async () => {
+    loadPage();
+    await boot();
+    await flush();
+
+    type(
+      el<HTMLInputElement>("newHost"),
+      "https://www.mangadna.com/manga/solo-leveling",
+    );
+    const mode = el<HTMLSelectElement>("newMode");
+    mode.value = "vertical-scroll";
+    el<HTMLButtonElement>("addMode").click();
+    await vi.waitFor(() =>
+      expect(stub.sync.readerModes).toEqual({
+        "mangadna.com": "vertical-scroll",
+      }),
+    );
+    expect(el<HTMLUListElement>("modes").querySelector(".host")?.textContent).toBe(
+      "mangadna.com",
+    );
+  });
+});
+
 describe("provider form", () => {
   it("saves and reloads a valid provider", async () => {
     loadPage();

@@ -42,12 +42,22 @@ export const MODE_EXAMPLES: Record<ReaderMode, readonly string[]> = {
   "horizontal-slide": ["comic.pixiv.net", "manga.bilibili.com"],
 };
 
-/** Hostname without a leading "www.", so people can type sites how they write them. */
+/**
+ * Hostname without a pasted scheme/path/port or a leading "www.", so people
+ * can type a site or paste a page URL how they write it.
+ */
 export function normalizeHost(host: string): string {
-  return host
-    .trim()
-    .toLowerCase()
-    .replace(/^www\./, "");
+  const raw = host.trim().toLowerCase();
+  if (!raw) return "";
+  let hostname: string;
+  try {
+    // `location.hostname` is bare, while a pasted page URL carries a scheme
+    // and path; parsing both the same way keeps stored reader keys matching.
+    hostname = new URL(raw.includes("://") ? raw : `https://${raw}`).hostname;
+  } catch {
+    return "";
+  }
+  return hostname.replace(/^www\./, "").replace(/\.+$/, "");
 }
 
 /**
