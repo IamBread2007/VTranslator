@@ -43,7 +43,6 @@ interface Entry {
 }
 
 const GAP = 6;
-const Z_TOP = "2147483647";
 
 /** Position a chip beside an image rect, always keeping it fully on screen. */
 export function anchorChip(
@@ -206,7 +205,9 @@ export class OverlayLayer {
    */
   private styleFor(node: HTMLElement, mode: Mode): void {
     node.style.position = "fixed";
-    node.style.zIndex = Z_TOP;
+    // Stacking comes from the UI root's stylesheet. An inline z-index would
+    // match user-origin ad-block CSS such as [style*="z-index:"]{display:none}.
+    node.setAttribute("data-mt-overlay", mode);
     // Explicit for chips: the UI root's host is pointer-transparent, and a chip
     // that inherited that could not be clicked.
     node.style.pointerEvents = mode === "cover" ? "none" : "auto";
@@ -291,8 +292,10 @@ export class EditLayer {
     node.setAttribute("data-mt-edit", "1");
     const w = Math.max(EDIT_MIN_W, Math.round(frame.rect.right - frame.rect.left));
     const h = Math.max(EDIT_MIN_H, Math.round(frame.rect.bottom - frame.rect.top));
+    // .mt-edit supplies the stacking; keeping z-index out of the inline style
+    // avoids user-origin ad-block rules matching [style*="z-index:"].
     node.style.cssText =
-      "position:fixed;z-index:2147483647;display:flex;flex-direction:column;gap:6px;" +
+      "position:fixed;display:flex;flex-direction:column;gap:6px;" +
       "box-sizing:border-box;padding:6px;background:#fff;border:1px solid #1b2a4a;" +
       "border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.35)";
     node.style.left = px(clampToViewport(Math.round(frame.rect.left), this.win.innerWidth - w));

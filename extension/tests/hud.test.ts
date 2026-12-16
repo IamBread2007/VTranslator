@@ -70,7 +70,11 @@ describe("createHud pill", () => {
     expect(el.style.position).toBe("fixed");
     expect(el.style.right).toBe("16px");
     expect(el.style.bottom).toBe("16px");
-    expect(el.style.zIndex).toBe("2147483647");
+    // Stacking lives in HUD_CSS, not the style attribute: user-origin ad-block
+    // CSS matching [style*="z-index:"] would hide the pill.
+    expect(el.style.zIndex).toBe("");
+    expect(el.getAttribute("style")).not.toContain("z-index");
+    expect(HUD_CSS).toContain("z-index:2147483647");
   });
 
   it("shows the full progress sentence while running, with a spinner", () => {

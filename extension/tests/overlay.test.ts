@@ -11,7 +11,7 @@ import {
   type Size,
 } from "../src/overlay";
 import { TTL_MS } from "../src/hudstate";
-import { uiRoot } from "../src/uiroot";
+import { HOST_CSS, uiRoot } from "../src/uiroot";
 import type { Block } from "../src/types";
 
 const vp: Size = { w: 1000, h: 800 };
@@ -79,7 +79,9 @@ describe("OverlayLayer", () => {
 
     expect(chip.parentNode).toBe(uiRoot().root);
     expect(chip.style.position).toBe("fixed");
-    expect(chip.style.zIndex).toBe("2147483647");
+    expect(chip.getAttribute("data-mt-overlay")).toBe("chip");
+    expect(chip.getAttribute("style")).not.toContain("z-index");
+    expect(HOST_CSS).toMatch(/\[data-mt-overlay\]\s*\{\s*z-index:\s*2147483647/);
     expect(chip.style.left).toBe("56px");
     expect(chip.style.top).toBe("66px");
     expect(layer.size).toBe(1);
@@ -153,7 +155,8 @@ describe("OverlayLayer", () => {
     layer.clear(el);
     layer.set(el, chip);
     expect(chip.style.position).toBe("fixed");
-    expect(chip.style.zIndex).toBe("2147483647");
+    expect(chip.getAttribute("data-mt-overlay")).toBe("chip");
+    expect(chip.getAttribute("style")).not.toContain("z-index");
     expect(chip.style.left).toBe("16px");
   });
 
@@ -167,7 +170,9 @@ describe("OverlayLayer", () => {
 
     // The host passes clicks through to the page, so a chip must opt back in
     // rather than inherit "none" from it.
-    expect(uiRoot().host.style.pointerEvents).toBe("none");
+    const { host, root } = uiRoot();
+    expect(host.hasAttribute("style")).toBe(false);
+    expect(root.querySelector("style[data-mt-host-css]")?.textContent).toContain("pointer-events: none !important");
     expect(chip.style.pointerEvents).toBe("auto");
     expect(ring.style.pointerEvents).toBe("none");
   });
@@ -334,6 +339,8 @@ describe("EditLayer", () => {
     expect(edits.isOpen).toBe(true);
     expect(panel().style.left).toBe("40px");
     expect(panel().style.top).toBe("60px");
+    expect(panel().getAttribute("style")).not.toContain("z-index");
+    expect(HOST_CSS).toMatch(/\.mt-edit\s*\{\s*z-index:\s*2147483647/);
     const ta = panel().querySelector<HTMLTextAreaElement>("textarea")!;
     expect(ta.value).toBe("xin chào");
 

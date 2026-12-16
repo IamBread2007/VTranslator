@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { HOST_STYLE, uiRoot } from "../src/uiroot";
+import { HOST_CSS, uiRoot } from "../src/uiroot";
 
 afterEach(() => {
   for (const host of document.querySelectorAll("mt-ui")) host.remove();
@@ -17,19 +17,27 @@ describe("uiRoot", () => {
     expect(first.host.shadowRoot).toBe(first.root);
   });
 
-  it("pins the host against page CSS", () => {
-    const { host } = uiRoot();
-    const pinned: Record<string, string> = {
-      display: "block",
-      position: "fixed",
-      "z-index": "2147483647",
-      "pointer-events": "none",
-    };
-    for (const [prop, value] of Object.entries(pinned)) {
-      expect(host.style.getPropertyValue(prop), prop).toBe(value);
-      expect(host.style.getPropertyPriority(prop), prop).toBe("important");
+  it("pins the host from its shadow root, leaving the style attribute empty", () => {
+    const { host, root } = uiRoot();
+    // User-origin ad-block CSS (`[style*="z-index:"]{display:none!important}`)
+    // matches a style attribute carrying z-index, so the host must not have one.
+    expect(host.hasAttribute("style")).toBe(false);
+    expect(HOST_CSS).toContain(":host");
+    const css =
+      root.querySelector("style[data-mt-host-css]")?.textContent ??
+      root.adoptedStyleSheets
+        ?.map((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n"))
+        .join("\n") ??
+      "";
+    for (const declaration of [
+      "all: initial !important",
+      "display: block !important",
+      "position: fixed !important",
+      "z-index: 2147483647 !important",
+      "pointer-events: none !important",
+    ]) {
+      expect(css, declaration).toContain(declaration);
     }
-    expect(HOST_STYLE).toContain("all:initial !important");
   });
 
   it("promotes to the top layer when supported", () => {

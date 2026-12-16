@@ -147,7 +147,6 @@ export function createHud(): Hud {
   pill.style.position = "fixed";
   pill.style.right = "16px";
   pill.style.bottom = "16px";
-  pill.style.zIndex = Z_TOP;
   pill.style.display = "none";
   // Pointer drag must win over touch scrolling on the pill itself.
   pill.style.touchAction = "none";
