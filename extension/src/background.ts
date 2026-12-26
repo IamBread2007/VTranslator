@@ -1,14 +1,28 @@
 // MV3 service worker: resilient image fetch + server bridge + context menu.
 import { buildRefererRule, allocRuleId, releaseRuleId } from "./referer";
-import { blobToB64, renderPage } from "./render";
+import { blobToB64, patchInpaintedCrop, renderPage } from "./render";
 import { loadSettings } from "./settings";
-import type { Block, ImageBytes, SourceLang, TranslateOptions, TranslateResponse } from "./types";
+import type { ProviderSettings, Settings } from "./settings";
+import type {
+  AddressEntry,
+  Block,
+  CropTranslateOptions,
+  CropTranslateResponse,
+  GlossaryEntry,
+  ImageBytes,
+  LlmOptions,
+  SourceLang,
+  TranslateOptions,
+  TranslateResponse,
+} from "./types";
 
 interface TranslateRequest {
   type: "translate";
   url: string;
   pageUrl: string;
   prevContext: string[];
+  glossary?: GlossaryEntry[];
+  addressRules?: AddressEntry[];
   /** Identifies the run that requested this page, so Stop can target it. */
   batchId: string;
   /**
@@ -17,6 +31,28 @@ interface TranslateRequest {
    * which keep the existing fetch path.
    */
   imageData?: ImageBytes;
+}
+
+/** Re-translate only a dragged region of an already translated page. */
+interface TranslateCropRequest {
+  type: "translate-crop";
+  url: string;
+  pageUrl: string;
+  cropBox: Block["box"];
+  prevContext: string[];
+  glossary?: GlossaryEntry[];
+  addressRules?: AddressEntry[];
+  batchId: string;
+  imageData?: ImageBytes;
+}
+
+/** Composite the crop's translated blocks into the full page in the worker. */
+interface PatchRenderRequest {
+  type: "patch-render";
+  inpaintedB64: string;
+  cropBox: Block["box"];
+  cropInpaintedB64: string;
+  blocks: Block[];
 }
 
 /**
@@ -58,7 +94,13 @@ interface RenderRequest {
   blocks: Block[];
 }
 
-type IncomingMessage = TranslateRequest | ProgressRequest | StopRequest | RenderRequest;
+type IncomingMessage =
+  | TranslateRequest
+  | TranslateCropRequest
+  | PatchRenderRequest
+  | ProgressRequest
+  | StopRequest
+  | RenderRequest;
 
 type Step = "fetch" | "server" | "stopped";
 
@@ -225,11 +267,78 @@ function abortBatch(batchId: string, tabId?: number): number {
   return cancelled;
 }
 
+function toLlmOptions(profile: ProviderSettings): LlmOptions {
+  return {
+    kind: profile.kind,
+    base_url: profile.baseUrl.trim(),
+    api_key: profile.apiKey,
+    model: profile.model.trim(),
+    vision: profile.vision,
+  };
+}
+
+/** Google needs no URL/model; an OpenAI-compatible profile needs both. */
+function isUsableProfile(profile: ProviderSettings): boolean {
+  return profile.kind === "google" || Boolean(profile.baseUrl.trim() && profile.model.trim());
+}
+
+function buildTranslateOptions(
+  msg: Pick<TranslateRequest, "prevContext" | "glossary" | "addressRules">,
+  settings: Settings | null,
+): TranslateOptions {
+  // An OpenAI-compatible profile is usable only when both required fields
+  // survive trimming; sending half a profile would override the server's .env
+  // fallback with values that cannot work. Google needs neither.
+  const kind = settings?.provider.kind ?? "openai";
+  const baseUrl = settings?.provider.baseUrl.trim() ?? "";
+  const model = settings?.provider.model.trim() ?? "";
+  const llm: LlmOptions | undefined =
+    kind === "google" || (baseUrl && model)
+      ? {
+          kind,
+          base_url: baseUrl,
+          api_key: settings?.provider.apiKey ?? "",
+          model,
+          vision: settings?.provider.vision ?? true,
+        }
+      : undefined;
+  const llmFallbacks = (settings?.fallbackProviders ?? [])
+    .filter(isUsableProfile)
+    .map(toLlmOptions);
+  return {
+    source_lang: (settings?.sourceLang ?? "auto") as SourceLang,
+    target_lang: settings?.targetLang ?? "vi",
+    prev_context: msg.prevContext,
+    ...(msg.glossary ? { glossary: msg.glossary } : {}),
+    ...(msg.addressRules ? { address_rules: msg.addressRules } : {}),
+    ...(llm ? { llm } : {}),
+    ...(llmFallbacks.length ? { llm_fallbacks: llmFallbacks } : {}),
+    llm_strategy: settings?.providerStrategy ?? "failover",
+  };
+}
+
 async function callServer(
   image: Blob,
   options: TranslateOptions,
   stop?: AbortSignal,
 ): Promise<TranslateResponse> {
+  return postToServer<TranslateResponse>("/translate", image, options, stop);
+}
+
+async function callCropServer(
+  image: Blob,
+  options: CropTranslateOptions,
+  stop?: AbortSignal,
+): Promise<CropTranslateResponse> {
+  return postToServer<CropTranslateResponse>("/translate-crop", image, options, stop);
+}
+
+async function postToServer<T>(
+  path: string,
+  image: Blob,
+  options: TranslateOptions | CropTranslateOptions,
+  stop?: AbortSignal,
+): Promise<T> {
   // The relay path has no fetch to race against Stop, so an already-aborted
   // batch must be rejected here or it would still spend a server request.
   if (stop?.aborted) throw new StoppedError();
@@ -252,7 +361,7 @@ async function callServer(
   const timer = setTimeout(() => ac.abort(), SERVER_TIMEOUT_MS);
   let resp: Response;
   try {
-    resp = await fetch(`${settings.serverUrl.replace(/\/$/, "")}/translate`, {
+    resp = await fetch(`${settings.serverUrl.replace(/\/$/, "")}${path}`, {
       method: "POST",
       body: form,
       signal: ac.signal,
@@ -276,7 +385,7 @@ async function callServer(
       "server",
     );
   }
-  return (await resp.json()) as TranslateResponse;
+  return (await resp.json()) as T;
 }
 
 chrome.runtime.onMessage.addListener((msg: IncomingMessage, sender, sendResponse) => {
@@ -312,7 +421,30 @@ chrome.runtime.onMessage.addListener((msg: IncomingMessage, sender, sendResponse
     })();
     return true;
   }
-  if (msg.type !== "translate") return undefined;
+  if (msg.type === "patch-render") {
+    void (async () => {
+      try {
+        const patched = await patchInpaintedCrop(
+          inpaintedPng(msg.inpaintedB64),
+          msg.cropBox,
+          inpaintedPng(msg.cropInpaintedB64),
+        );
+        const overflows: [number, number][] = [];
+        const rendered = await renderPage(patched, msg.blocks, {
+          onOverflow: (id, minPx) => overflows.push([id, minPx]),
+        });
+        sendResponse({
+          b64: await blobToB64(rendered),
+          inpaintedB64: await blobToB64(patched),
+          overflows,
+        });
+      } catch (err) {
+        sendResponse({ error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return true;
+  }
+  if (msg.type !== "translate" && msg.type !== "translate-crop") return undefined;
   const key = flightKey(sender.tab?.id, msg.batchId);
   // One controller per tab+batch, reused across the pages of that run so a Stop
   // arriving between two pages still cancels the one that is about to start.
@@ -326,29 +458,11 @@ chrome.runtime.onMessage.addListener((msg: IncomingMessage, sender, sendResponse
       const image = msg.imageData
         ? relayedImage(msg.imageData)
         : await fetchImage(msg.url, msg.pageUrl, ac?.signal);
-      // An OpenAI-compatible profile is usable only when both required fields
-      // survive trimming; sending half a profile would override the server's
-      // .env fallback with values that cannot work. Google needs neither.
-      const kind = settings?.provider.kind ?? "openai";
-      const baseUrl = settings?.provider.baseUrl.trim() ?? "";
-      const model = settings?.provider.model.trim() ?? "";
-      const llm: TranslateOptions["llm"] =
-        kind === "google" || (baseUrl && model)
-          ? {
-              kind,
-              base_url: baseUrl,
-              api_key: settings?.provider.apiKey ?? "",
-              model,
-              vision: settings?.provider.vision ?? true,
-            }
-          : undefined;
-      const options: TranslateOptions = {
-        source_lang: (settings?.sourceLang ?? "auto") as SourceLang,
-        target_lang: settings?.targetLang ?? "vi",
-        prev_context: msg.prevContext,
-        ...(llm ? { llm } : {}),
-      };
-      const resp = await callServer(image, options, ac?.signal);
+      const options = buildTranslateOptions(msg, settings);
+      const resp =
+        msg.type === "translate-crop"
+          ? await callCropServer(image, { ...options, crop_box: msg.cropBox }, ac?.signal)
+          : await callServer(image, options, ac?.signal);
       sendResponse(resp);
     } catch (err) {
       sendResponse({

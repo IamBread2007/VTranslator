@@ -1,16 +1,37 @@
 import base64
 import io
 import json
+import logging
 import math
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
+from .address import (
+    ADDRESS_CAP,
+    ADDRESS_PROMPT_RULES,
+    MAX_VISUAL_CHECKS,
+    apply_pronoun_repairs,
+    detect_pronoun_suspects,
+    merge_address_rules,
+    normalize_address_entry,
+    parse_address_decisions,
+)
 from .geometry import tile_ranges
 from .schemas import Box
+from .visual_check import (
+    ZOOM_REQUEST_PROMPT,
+    build_visual_review_messages,
+    build_zoom_crops,
+    parse_address_repairs,
+    parse_image_requests,
+)
+
+logger = logging.getLogger(__name__)
 
 # v4: a reply that skips ids is asked again for them, so v3 entries can hold
 #     source text in the regions such a reply left out.
@@ -19,7 +40,11 @@ from .schemas import Box
 # v6: a reply that salvaged a pair from non-JSON now continues into the fallback
 #     instead of ending the page, so v5 entries can hold pages that stopped at
 #     1 id.
-PROMPT_VERSION = "6"
+# v7: Hy-MT3 models get the model's plain delimiter prompt instead of the JSON
+#     prompt, so v6 entries for those models are stale.
+# v8: prompts ask for directional Vietnamese address rules and a bounded
+#     zoom-in visual pronoun check, so v7 cache entries are stale.
+PROMPT_VERSION = "8"
 MAX_EDGE = 1600
 MAX_VISION_IMAGES = 12
 JPEG_QUALITY = 85
@@ -44,13 +69,25 @@ LANG_NAMES = {
     "vi": "Vietnamese",
 }
 
+_HYMT3_MODEL = re.compile(r"hy[-_ ]?mt3", re.IGNORECASE)
+
+
+def is_hymt3_model(model: str) -> bool:
+    """Whether `model` names a Tencent Hunyuan Hy-MT3 model."""
+    return bool(_HYMT3_MODEL.search(model or ""))
+
+
 _PROMPT_PREAMBLE = "You translate comics (manga, manhwa, manhua, webtoon)."
 
-_VISION_INTRO = """You receive images of ONE page with numbered labels and the OCR text of each
+_VISION_INTRO = (
+    """You receive images of ONE page with numbered labels and the OCR text of each
 labeled region. Rules:
 - Use the visuals to understand context, emotion and who is speaking.
 - If OCR text is clearly wrong and the image is readable, fix it before translating.
 """
+    + ZOOM_REQUEST_PROMPT
+    + "\n"
+)
 
 # The vision path cannot corroborate OCR against an image, so it drops that clause.
 _TEXT_INTRO = """You receive the OCR text of each numbered region of ONE page, with no images.
@@ -61,22 +98,36 @@ Rules:
 
 # Everything from here to the end is shared by both modalities verbatim: it is the
 # part that must never drift between the vision and text-only prompts.
-_SHARED_RULES = """- For Vietnamese, choose pronouns (anh/em/tao/mày/cậu/tớ/...) that fit the
+_SHARED_RULES = (
+    """- For Vietnamese, choose pronouns (anh/em/tao/mày/cậu/tớ/...) that fit the
   characters' relationship and tone.
 - Keep proper names consistent with the previous context.
 - Translate concisely so the text fits inside its bubble.
 - Keep a glossary of recurring names, terms and the address pronouns chosen for each
   speaker pair, so later pages stay consistent.
+"""
+    + ADDRESS_PROMPT_RULES
+    + """
 - Output ONLY JSON: {"translations":[{"id":<int>,"text":"<translation>"}],
   "glossary":[{"term":"<source>","translation":"<vi>","note":"<pronoun or context>"}]}
   with one translation per given id. "glossary" may be empty."""
+)
 
 SYSTEM_PROMPT = f"{_PROMPT_PREAMBLE}\n{_VISION_INTRO}{_SHARED_RULES}"
 TEXT_SYSTEM_PROMPT = f"{_PROMPT_PREAMBLE}\n{_TEXT_INTRO}{_SHARED_RULES}"
 
 
 class TranslationError(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
 
 
 def resize_max_edge(img: Image.Image, max_edge: int = MAX_EDGE) -> Image.Image:
@@ -200,6 +251,7 @@ def build_messages(
     prev_context: Sequence[str],
     glossary: Sequence[dict[str, str]] = (),
     system_prompt: str = SYSTEM_PROMPT,
+    address_rules: Sequence[object] = (),
 ) -> list[dict]:
     src_name = LANG_NAMES.get(src, src)
     tgt_name = LANG_NAMES.get(tgt, tgt)
@@ -220,6 +272,26 @@ def build_messages(
             + (f" ({g['note']})" if g.get("note") else "")
             for g in list(glossary)[-GLOSSARY_CAP:]
         )
+    if address_rules:
+        lines.append(
+            "Directional address rules from earlier pages (keep speaker -> listener "
+            "distinct from listener -> speaker):"
+        )
+        for raw_rule in list(address_rules)[-ADDRESS_CAP:]:
+            rule = normalize_address_entry(raw_rule)
+            if not rule["speaker"] or not rule["listener"]:
+                continue
+            scene = f" ({rule['scene']})" if rule["scene"] else ""
+            forms = []
+            if rule["self_form"]:
+                forms.append(f'self="{rule["self_form"]}"')
+            if rule["address_form"]:
+                forms.append(f'address="{rule["address_form"]}"')
+            if forms:
+                lines.append(
+                    f"- {rule['speaker']} -> {rule['listener']}{scene}: "
+                    + ", ".join(forms)
+                )
     lines.append("OCR text per region (id: text):")
     lines.extend(f"{i}: {t}" for i, t in items)
     content: list[dict] = [{"type": "text", "text": "\n".join(lines)}]
@@ -275,11 +347,64 @@ def parse_translations(raw: str, valid_ids: set[int]) -> dict[int, str]:
 
 GLOSSARY_CAP = 30
 
+_HYMT3_TAG = re.compile(
+    r'<t\s+id\s*=\s*["\']?(\d+)["\']?\s*>(.*?)</t\s*>',
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def parse_hymt3_reply(raw: str, valid_ids: set[int]) -> dict[int, str]:
+    """Translations from Hy-MT3's `<t id="N">...</t>` plain-text reply."""
+    out: dict[int, str] = {}
+    for m in _HYMT3_TAG.finditer(raw or ""):
+        bid = int(m.group(1))
+        text = m.group(2).strip()
+        if bid in valid_ids and text:
+            out[bid] = text
+    return out
+
+
+def build_hymt3_prompt(
+    items: Sequence[tuple[int, str]],
+    tgt: str,
+    prev_context: Sequence[str] = (),
+    glossary: Sequence[dict[str, str]] = (),
+) -> str:
+    """One plain prompt in Hy-MT3's trained format: terminology, background, tags."""
+    target = LANG_NAMES.get(tgt, tgt)
+    sections: list[str] = []
+    if glossary:
+        lines = ["Reference the following translations:"]
+        for g in list(glossary)[-GLOSSARY_CAP:]:
+            line = f"{g['term']} translates to {g['translation']}"
+            note = g.get("note")
+            if note:
+                line += f" ({note})"
+            lines.append(line)
+        sections.append("\n".join(lines))
+    context = list(prev_context)[-20:]
+    if context:
+        lines = ["[Background Information]", "Earlier lines of this chapter:"]
+        lines.extend(f"- {c}" for c in context)
+        sections.append("\n".join(lines))
+    instruction = f"Please accurately translate the following text into {target}"
+    if context:
+        instruction += ", taking the provided background information into consideration"
+    instruction += (
+        ".\nYou must retain the exact same number of delimiters in the "
+        "translation. Strictly do not omit, escape, or translate these symbols, "
+        "and pay close attention to their placement."
+    )
+    sections.append(instruction)
+    sections.append("\n".join(f'<t id="{i}">{text}</t>' for i, text in items))
+    return "\n\n".join(sections)
+
 
 @dataclass(frozen=True)
 class TranslationResult:
     translations: dict[int, str]
     glossary: list[dict[str, str]]
+    address_rules: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _result(raw: str, valid: set[int]) -> TranslationResult:
@@ -321,7 +446,7 @@ def parse_glossary(raw: str) -> list[dict[str, str]]:
     return out
 
 
-def response_schema(ids: Sequence[int]) -> dict:
+def response_schema(ids: Sequence[int], include_zoom_requests: bool = False) -> dict:
     """Structured-output schema: exactly one translation per asked id.
 
     The enum and item bounds stop a constrained decoder from merging, skipping or
@@ -342,6 +467,51 @@ def response_schema(ids: Sequence[int]) -> dict:
         "required": ["term", "translation", "note"],
         "additionalProperties": False,
     }
+    decision = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer"},
+            "speaker": {"type": "string"},
+            "listener": {"type": "string"},
+            "scene": {"type": "string"},
+            "self_form": {"type": "string"},
+            "address_form": {"type": "string"},
+        },
+        "required": [
+            "id",
+            "speaker",
+            "listener",
+            "scene",
+            "self_form",
+            "address_form",
+        ],
+        "additionalProperties": False,
+    }
+    properties: dict[str, Any] = {
+        "translations": {
+            "type": "array",
+            "minItems": len(ids),
+            "maxItems": len(ids),
+            "items": entry,
+        },
+        "glossary": {"type": "array", "items": term},
+        "address_decisions": {"type": "array", "items": decision},
+    }
+    required = ["translations", "glossary", "address_decisions"]
+    if include_zoom_requests:
+        properties["address_image_requests"] = {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "view": {"type": "string", "enum": ["panel", "previous"]},
+                },
+                "required": ["id", "view"],
+                "additionalProperties": False,
+            },
+        }
+        required.append("address_image_requests")
     return {
         "type": "json_schema",
         "json_schema": {
@@ -349,16 +519,8 @@ def response_schema(ids: Sequence[int]) -> dict:
             "strict": True,
             "schema": {
                 "type": "object",
-                "properties": {
-                    "translations": {
-                        "type": "array",
-                        "minItems": len(ids),
-                        "maxItems": len(ids),
-                        "items": entry,
-                    },
-                    "glossary": {"type": "array", "items": term},
-                },
-                "required": ["translations", "glossary"],
+                "properties": properties,
+                "required": required,
                 "additionalProperties": False,
             },
         },
@@ -557,7 +719,11 @@ class LlmTranslator:
         # prefix of a key that straddles the cut.
         text = self._redact(r.text)
         if r.status_code != 200:
-            raise TranslationError(f"LLM HTTP {r.status_code}: {text[:200]}")
+            raise TranslationError(
+                f"LLM HTTP {r.status_code}: {text[:200]}",
+                status_code=r.status_code,
+                retry_after=r.headers.get("retry-after"),
+            )
         try:
             content = r.json()["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as e:
@@ -567,7 +733,9 @@ class LlmTranslator:
     def _body(self, messages: list[dict], ids: Sequence[int] | None) -> dict:
         body = {"model": self.model, "messages": messages, "temperature": 0.3}
         if ids and self._structured:
-            body["response_format"] = response_schema(ids)
+            body["response_format"] = response_schema(
+                ids, include_zoom_requests=self.vision
+            )
         return body
 
     def _rejects_schema(self, r: httpx.Response, ids: Sequence[int] | None) -> bool:
@@ -638,9 +806,19 @@ class LlmTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None = None,
         glossary: Sequence[dict[str, str]] = (),
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> dict[int, str]:
         return self.translate_full(
-            page, items, src, tgt, prev_context, warnings, glossary
+            page,
+            items,
+            src,
+            tgt,
+            prev_context,
+            warnings,
+            glossary,
+            address_rules,
+            prev_page,
         ).translations
 
     def _messages(
@@ -652,6 +830,7 @@ class LlmTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None,
         glossary: Sequence[dict[str, str]],
+        address_rules: Sequence[object] = (),
     ) -> list[dict]:
         images = (
             build_vision_images(page, [(i, b) for i, b, _ in items], warnings)
@@ -666,6 +845,7 @@ class LlmTranslator:
             prev_context,
             glossary,
             system_prompt=SYSTEM_PROMPT if self.vision else TEXT_SYSTEM_PROMPT,
+            address_rules=address_rules,
         )
 
     def _read_all(
@@ -677,6 +857,8 @@ class LlmTranslator:
         ctx: Sequence[str],
         glossary: Sequence[dict[str, str]],
         warnings: list[str] | None = None,
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
         """One reply per ask; regions a reply skips are asked again together.
 
@@ -684,25 +866,38 @@ class LlmTranslator:
         and a continuation turn barely fixes that (measured 1 of 7 recovered). A
         fresh request listing only the skipped regions gets all of them, 7 of 7.
         """
-        messages = self._messages(page, items, src, tgt, ctx, warnings, glossary)
+        rules_in = [normalize_address_entry(r) for r in address_rules]
+        messages = self._messages(
+            page, items, src, tgt, ctx, warnings, glossary, rules_in
+        )
         ids = [i for i, _, _ in items]
         raw = self._complete(messages, ids)
         if _extract_obj(raw) is None:
             raw = self._complete(_retry_messages(messages, raw), ids)
+        replies = [raw]
         result = _result(raw, {i for i, _, _ in items})
         # A non-JSON reply can still close a brace twice and salvage real pairs;
         # those prove the model answered the page, so the rest is asked for. Only
         # a reply with nothing to salvage ends the page, since it satisfied
         # neither the schema nor the salvage pattern.
         if not result.translations and not _lists_translations(raw):
-            return result
-        return _ask_until_complete(
-            items,
-            result,
-            lambda subset: self._complete(
-                self._messages(page, subset, src, tgt, ctx, None, glossary),
+            return TranslationResult(
+                translations=result.translations,
+                glossary=result.glossary,
+                address_rules=merge_address_rules(rules_in, []),
+            )
+
+        def ask(subset: Sequence[tuple[int, Box, str]]) -> str:
+            reply = self._complete(
+                self._messages(page, subset, src, tgt, ctx, None, glossary, rules_in),
                 [i for i, _, _ in subset],
-            ),
+            )
+            replies.append(reply)
+            return reply
+
+        result = _ask_until_complete(items, result, ask)
+        return self._finish_sync(
+            page, items, result, tgt, replies, rules_in, warnings, prev_page
         )
 
     async def _read_all_async(
@@ -713,22 +908,165 @@ class LlmTranslator:
         tgt: str,
         ctx: Sequence[str],
         glossary: Sequence[dict[str, str]],
+        warnings: list[str] | None = None,
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
-        messages = self._messages(page, items, src, tgt, ctx, None, glossary)
+        rules_in = [normalize_address_entry(r) for r in address_rules]
+        messages = self._messages(
+            page, items, src, tgt, ctx, warnings, glossary, rules_in
+        )
         ids = [i for i, _, _ in items]
         raw = await self._complete_async(messages, ids)
         if _extract_obj(raw) is None:
             raw = await self._complete_async(_retry_messages(messages, raw), ids)
+        replies = [raw]
         result = _result(raw, {i for i, _, _ in items})
         if not result.translations and not _lists_translations(raw):
-            return result
-        return await _ask_until_complete_async(
-            items,
-            result,
-            lambda subset: self._complete_async(
-                self._messages(page, subset, src, tgt, ctx, None, glossary),
+            return TranslationResult(
+                translations=result.translations,
+                glossary=result.glossary,
+                address_rules=merge_address_rules(rules_in, []),
+            )
+
+        async def ask(subset: Sequence[tuple[int, Box, str]]) -> str:
+            reply = await self._complete_async(
+                self._messages(page, subset, src, tgt, ctx, None, glossary, rules_in),
                 [i for i, _, _ in subset],
-            ),
+            )
+            replies.append(reply)
+            return reply
+
+        result = await _ask_until_complete_async(items, result, ask)
+        return await self._finish_async(
+            page, items, result, tgt, replies, rules_in, warnings, prev_page
+        )
+
+    def _plan_visual_checks(
+        self,
+        items: Sequence[tuple[int, Box, str]],
+        translations: dict[int, str],
+        raw_replies: Sequence[str],
+        address_rules: Sequence[object],
+    ) -> tuple[dict[int, dict[str, Any]], dict[int, str]]:
+        sources = {i: text for i, _, text in items}
+        valid_ids = set(sources)
+        decisions: dict[int, dict[str, Any]] = {}
+        for reply in raw_replies:
+            for bid, decision in parse_address_decisions(
+                reply, translations, sources
+            ).items():
+                decisions.setdefault(bid, decision)
+        suspects = detect_pronoun_suspects(
+            items, translations, decisions, address_rules
+        )
+        checks: dict[int, str] = dict(suspects)
+        if self.vision and raw_replies and valid_ids:
+            for bid, view in parse_image_requests(raw_replies[0], valid_ids).items():
+                # A heuristic panel check outranks a request for the previous
+                # page, and a later panel request upgrades a previous view.
+                current = checks.get(bid)
+                if current is None or (view == "panel" and current == "previous"):
+                    checks[bid] = view
+        ordered = {i: checks[i] for i, _, _ in items if i in checks}
+        if len(ordered) > MAX_VISUAL_CHECKS:
+            ordered = dict(list(ordered.items())[:MAX_VISUAL_CHECKS])
+        return decisions, ordered
+
+    def _finish_sync(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        result: TranslationResult,
+        tgt: str,
+        replies: Sequence[str],
+        rules_in: list[dict[str, Any]],
+        warnings: list[str] | None,
+        prev_page: Image.Image | None,
+    ) -> TranslationResult:
+        if tgt != "vi" or not result.translations:
+            return TranslationResult(
+                translations=result.translations,
+                glossary=result.glossary,
+                address_rules=merge_address_rules(rules_in, []),
+            )
+        decisions, checks = self._plan_visual_checks(
+            items, result.translations, replies, rules_in
+        )
+        translations = dict(result.translations)
+        verified_rules: list[dict[str, Any]] = []
+        if self.vision and checks:
+            crops = build_zoom_crops(page, items, checks, prev_page=prev_page)
+            if crops:
+                review_msgs = build_visual_review_messages(
+                    crops, items, translations, rules_in
+                )
+                try:
+                    review_raw = self._complete(review_msgs, None)
+                except TranslationError as exc:
+                    # Fail open: the draft stays usable and the caller records
+                    # the skipped check instead of failing the page.
+                    logger.warning("visual pronoun check failed: %s", exc)
+                    if warnings is not None:
+                        warnings.append("visual pronoun check skipped")
+                else:
+                    repairs = parse_address_repairs(review_raw)
+                    translations, verified_rules = apply_pronoun_repairs(
+                        translations, repairs, set(checks)
+                    )
+        merged = merge_address_rules(rules_in, [*decisions.values(), *verified_rules])
+        return TranslationResult(
+            translations=translations,
+            glossary=result.glossary,
+            address_rules=merged,
+        )
+
+    async def _finish_async(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        result: TranslationResult,
+        tgt: str,
+        replies: Sequence[str],
+        rules_in: list[dict[str, Any]],
+        warnings: list[str] | None,
+        prev_page: Image.Image | None,
+    ) -> TranslationResult:
+        if tgt != "vi" or not result.translations:
+            return TranslationResult(
+                translations=result.translations,
+                glossary=result.glossary,
+                address_rules=merge_address_rules(rules_in, []),
+            )
+        decisions, checks = self._plan_visual_checks(
+            items, result.translations, replies, rules_in
+        )
+        translations = dict(result.translations)
+        verified_rules: list[dict[str, Any]] = []
+        if self.vision and checks:
+            crops = build_zoom_crops(page, items, checks, prev_page=prev_page)
+            if crops:
+                review_msgs = build_visual_review_messages(
+                    crops, items, translations, rules_in
+                )
+                try:
+                    review_raw = await self._complete_async(review_msgs, None)
+                except TranslationError as exc:
+                    # CancelledError is a BaseException, so a user cancel still
+                    # propagates; only a provider failure falls back to drafts.
+                    logger.warning("visual pronoun check failed: %s", exc)
+                    if warnings is not None:
+                        warnings.append("visual pronoun check skipped")
+                else:
+                    repairs = parse_address_repairs(review_raw)
+                    translations, verified_rules = apply_pronoun_repairs(
+                        translations, repairs, set(checks)
+                    )
+        merged = merge_address_rules(rules_in, [*decisions.values(), *verified_rules])
+        return TranslationResult(
+            translations=translations,
+            glossary=result.glossary,
+            address_rules=merged,
         )
 
     def translate_full(
@@ -740,11 +1078,28 @@ class LlmTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None = None,
         glossary: Sequence[dict[str, str]] = (),
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
         glossary = [_glossary_dict(g) for g in glossary]
+        rules_in = [normalize_address_entry(r) for r in address_rules]
         if not items:
-            return TranslationResult(translations={}, glossary=[])
-        return self._read_all(page, items, src, tgt, prev_context, glossary, warnings)
+            return TranslationResult(
+                translations={},
+                glossary=[],
+                address_rules=merge_address_rules(rules_in, []),
+            )
+        return self._read_all(
+            page,
+            items,
+            src,
+            tgt,
+            prev_context,
+            glossary,
+            warnings,
+            rules_in,
+            prev_page,
+        )
 
     async def translate_async(
         self,
@@ -755,6 +1110,8 @@ class LlmTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None = None,
         glossary: Sequence[dict[str, str]] = (),
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> dict[int, str]:
         """Cancellable counterpart of `translate`.
 
@@ -762,7 +1119,15 @@ class LlmTranslator:
         socket, which is what stops the provider continuing to bill for tokens.
         """
         result = await self.translate_async_full(
-            page, items, src, tgt, prev_context, warnings, glossary
+            page,
+            items,
+            src,
+            tgt,
+            prev_context,
+            warnings,
+            glossary,
+            address_rules,
+            prev_page,
         )
         return result.translations
 
@@ -775,8 +1140,158 @@ class LlmTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None = None,
         glossary: Sequence[dict[str, str]] = (),
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
         glossary = [_glossary_dict(g) for g in glossary]
+        rules_in = [normalize_address_entry(r) for r in address_rules]
         if not items:
-            return TranslationResult(translations={}, glossary=[])
-        return await self._read_all_async(page, items, src, tgt, prev_context, glossary)
+            return TranslationResult(
+                translations={},
+                glossary=[],
+                address_rules=merge_address_rules(rules_in, []),
+            )
+        return await self._read_all_async(
+            page,
+            items,
+            src,
+            tgt,
+            prev_context,
+            glossary,
+            warnings,
+            rules_in,
+            prev_page,
+        )
+
+
+def _ask_until_complete_hymt3(
+    items: Sequence[tuple[int, Box, str]],
+    ask: Callable[[Sequence[tuple[int, Box, str]]], dict[int, str]],
+) -> dict[int, str]:
+    translations: dict[int, str] = {}
+    while missing := [it for it in items if it[0] not in translations]:
+        added = ask(missing)
+        if added:
+            translations.update(added)
+            continue
+        for item in missing:
+            one = ask([item])
+            if item[0] in one:
+                translations[item[0]] = one[item[0]]
+        break
+    return translations
+
+
+async def _ask_until_complete_hymt3_async(
+    items: Sequence[tuple[int, Box, str]],
+    ask: Callable[[Sequence[tuple[int, Box, str]]], Awaitable[dict[int, str]]],
+) -> dict[int, str]:
+    translations: dict[int, str] = {}
+    while missing := [it for it in items if it[0] not in translations]:
+        added = await ask(missing)
+        if added:
+            translations.update(added)
+            continue
+        for item in missing:
+            one = await ask([item])
+            if item[0] in one:
+                translations[item[0]] = one[item[0]]
+        break
+    return translations
+
+
+class HyMt3Translator(LlmTranslator):
+    """Hy-MT3 path: one plain tagged prompt instead of JSON and images.
+
+    Hy-MT3 is trained on plain translation prompts with terminology and
+    background sections; its chat template has no system prompt. The generic
+    JSON/schema path asks the model to do formatting work it was not trained
+    for, which costs both quality and per-page latency.
+    """
+
+    def _body(self, messages: list[dict], ids: Sequence[int] | None) -> dict:
+        # No response_format: llama.cpp + Hy-MT3 produce clean tagged text with
+        # the model card's recommended generation settings.
+        return {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.7,
+            "top_p": 1.0,
+            "max_tokens": 4096,
+        }
+
+    def _hymt3_messages(
+        self,
+        items: Sequence[tuple[int, Box, str]],
+        tgt: str,
+        ctx: Sequence[str],
+        glossary: Sequence[dict[str, str]],
+    ) -> list[dict]:
+        prompt = build_hymt3_prompt([(i, t) for i, _, t in items], tgt, ctx, glossary)
+        return [{"role": "user", "content": prompt}]
+
+    def _ask_hymt3(
+        self,
+        items: Sequence[tuple[int, Box, str]],
+        tgt: str,
+        ctx: Sequence[str],
+        glossary: Sequence[dict[str, str]],
+    ) -> dict[int, str]:
+        messages = self._hymt3_messages(items, tgt, ctx, glossary)
+        raw = self._complete(messages, None)
+        return parse_hymt3_reply(raw, {i for i, _, _ in items})
+
+    async def _ask_hymt3_async(
+        self,
+        items: Sequence[tuple[int, Box, str]],
+        tgt: str,
+        ctx: Sequence[str],
+        glossary: Sequence[dict[str, str]],
+    ) -> dict[int, str]:
+        messages = self._hymt3_messages(items, tgt, ctx, glossary)
+        raw = await self._complete_async(messages, None)
+        return parse_hymt3_reply(raw, {i for i, _, _ in items})
+
+    def _read_all(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        src: str,
+        tgt: str,
+        ctx: Sequence[str],
+        glossary: Sequence[dict[str, str]],
+        warnings: list[str] | None = None,
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
+    ) -> TranslationResult:
+        translations = _ask_until_complete_hymt3(
+            items,
+            lambda subset: self._ask_hymt3(subset, tgt, ctx, glossary),
+        )
+        return TranslationResult(
+            translations=translations,
+            glossary=list(glossary),
+            address_rules=merge_address_rules(address_rules, []),
+        )
+
+    async def _read_all_async(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        src: str,
+        tgt: str,
+        ctx: Sequence[str],
+        glossary: Sequence[dict[str, str]],
+        warnings: list[str] | None = None,
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
+    ) -> TranslationResult:
+        translations = await _ask_until_complete_hymt3_async(
+            items,
+            lambda subset: self._ask_hymt3_async(subset, tgt, ctx, glossary),
+        )
+        return TranslationResult(
+            translations=translations,
+            glossary=list(glossary),
+            address_rules=merge_address_rules(address_rules, []),
+        )

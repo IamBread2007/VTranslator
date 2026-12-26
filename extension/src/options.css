@@ -700,6 +700,114 @@ p {
   line-height: 1.8;
 }
 
+.moon-fallbacks {
+  border: 1px solid var(--moon-line-soft);
+  border-radius: 14px;
+  background: var(--moon-panel-soft);
+}
+
+.moon-fallbacks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 16px;
+  cursor: pointer;
+  list-style: none;
+  color: #eadff4;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.moon-fallbacks-head::-webkit-details-marker {
+  display: none;
+}
+
+.moon-fallbacks-title::before {
+  content: "▸ ";
+  color: var(--moon-accent);
+}
+
+.moon-fallbacks[open] .moon-fallbacks-title::before {
+  content: "▾ ";
+}
+
+.moon-fallback-count {
+  min-width: 24px;
+  padding: 2px 9px;
+  border: 1px solid #624255;
+  border-radius: 999px;
+  background: #392632;
+  color: var(--moon-blush);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.moon-fallbacks-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--moon-line-soft);
+}
+
+.moon-fallback-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.moon-fallback-list:empty {
+  display: none;
+}
+
+.moon-fallback-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--moon-line-soft);
+  border-radius: 12px;
+  background: #2a2133;
+}
+
+.moon-fallback-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.moon-fallback-entry-title {
+  color: #eadff4;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.moon-fallback-remove {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid #785062;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--moon-blush);
+  font-size: 12px;
+}
+
+.moon-fallback-vision {
+  min-height: 56px;
+}
+
+.moon-add-fallback {
+  align-self: flex-start;
+  min-height: 40px;
+}
+
 .moon-save-footer {
   display: flex;
   align-items: center;
@@ -1035,6 +1143,12 @@ p {
   }
   .moon-key-toggle:hover {
     background: #2c2234;
+  }
+  .moon-fallback-remove:hover {
+    background: #382a45;
+  }
+  .moon-fallbacks-head:hover {
+    color: #f5edf9;
   }
 }
 

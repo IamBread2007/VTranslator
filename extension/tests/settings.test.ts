@@ -236,10 +236,26 @@ describe("translation provider storage", () => {
       model: "local-model",
       vision: false,
     };
+    const fallbackProviders = [
+      {
+        kind: "google" as const,
+        baseUrl: "",
+        apiKey: "fallback-secret",
+        model: "",
+        vision: true,
+      },
+    ];
 
-    await saveSettings({ ...DEFAULTS, provider });
+    await saveSettings({
+      ...DEFAULTS,
+      provider,
+      fallbackProviders,
+      providerStrategy: "round_robin",
+    });
 
     expect(areas.sync.data).not.toHaveProperty("provider");
+    expect(areas.sync.data).not.toHaveProperty("fallbackProviders");
+    expect(areas.sync.data).not.toHaveProperty("providerStrategy");
     expect(areas.local.data.provider).toEqual({
       kind: "openai",
       baseUrl: "http://127.0.0.1:8080/v1",
@@ -247,7 +263,108 @@ describe("translation provider storage", () => {
       model: "local-model",
       vision: false,
     });
-    expect(Object.keys(areas.local.data).sort()).toEqual(["provider"]);
+    expect(areas.local.data.fallbackProviders).toEqual(fallbackProviders);
+    expect(areas.local.data.providerStrategy).toBe("round_robin");
+    expect(Object.keys(areas.local.data).sort()).toEqual([
+      "fallbackProviders",
+      "provider",
+      "providerStrategy",
+    ]);
+  });
+});
+
+describe("fallback provider storage", () => {
+  beforeEach(() => {
+    areas = makeChrome();
+  });
+
+  const profile = {
+    kind: "openai" as const,
+    baseUrl: "http://127.0.0.1:9000/v1",
+    apiKey: "sk-fallback",
+    model: "fallback-model",
+    vision: false,
+  };
+
+  it("defaults to no fallbacks and failover strategy", async () => {
+    const s = await loadSettings();
+    expect(s.fallbackProviders).toEqual([]);
+    expect(s.providerStrategy).toBe("failover");
+    const localReads = areas.local.getKeys.flat();
+    expect(localReads).toContain("fallbackProviders");
+    expect(localReads).toContain("providerStrategy");
+  });
+
+  it("round-trips fallback profiles and strategy through local storage", async () => {
+    const fallbacks = [
+      profile,
+      { kind: "google" as const, baseUrl: "", apiKey: "g-key", model: "", vision: true },
+    ];
+    await saveSettings({
+      ...DEFAULTS,
+      fallbackProviders: fallbacks,
+      providerStrategy: "round_robin",
+    });
+    const s = await loadSettings();
+    expect(s.fallbackProviders).toEqual(fallbacks);
+    expect(s.providerStrategy).toBe("round_robin");
+  });
+
+  it("narrows malformed fallback lists and entries defensively", async () => {
+    await chrome.storage.local.set({ fallbackProviders: "not-a-list" });
+    expect((await loadSettings()).fallbackProviders).toEqual([]);
+
+    await chrome.storage.local.set({
+      fallbackProviders: [
+        null,
+        "nope",
+        42,
+        [profile],
+        { baseUrl: "http://x/v1", apiKey: "k", model: "m" },
+        { kind: "weird", baseUrl: 7, model: "kept", vision: "yes" },
+      ],
+    });
+    expect((await loadSettings()).fallbackProviders).toEqual([
+      {
+        kind: "openai",
+        baseUrl: "http://x/v1",
+        apiKey: "k",
+        model: "m",
+        vision: true,
+      },
+      {
+        kind: "openai",
+        baseUrl: "",
+        apiKey: "",
+        model: "kept",
+        vision: true,
+      },
+    ]);
+  });
+
+  it("caps stored fallback providers at 8 entries", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...profile,
+      model: `model-${i}`,
+    }));
+    await chrome.storage.local.set({ fallbackProviders: many });
+    const s = await loadSettings();
+    expect(s.fallbackProviders).toHaveLength(8);
+    expect(s.fallbackProviders.map((p) => p.model)).toEqual(
+      Array.from({ length: 8 }, (_, i) => `model-${i}`),
+    );
+
+    await saveSettings({ ...DEFAULTS, fallbackProviders: many });
+    expect(areas.local.data.fallbackProviders).toHaveLength(8);
+  });
+
+  it("narrows an unknown strategy back to failover", async () => {
+    await chrome.storage.local.set({ providerStrategy: "random" });
+    expect((await loadSettings()).providerStrategy).toBe("failover");
+    await chrome.storage.local.set({ providerStrategy: 123 });
+    expect((await loadSettings()).providerStrategy).toBe("failover");
+    await chrome.storage.local.set({ providerStrategy: "round_robin" });
+    expect((await loadSettings()).providerStrategy).toBe("round_robin");
   });
 });
 

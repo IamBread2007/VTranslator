@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +12,9 @@ class Settings(BaseSettings):
     llm_model: str = ""
     # A text-only remote (llama.cpp GGUF) must not receive page images.
     llm_vision: bool = True
+    # Optional JSON array of backup LlmOptions objects for .env-driven failover.
+    llm_fallbacks_json: str = ""
+    llm_strategy: Literal["failover", "round_robin"] = "failover"
     ocr_engine: str = "auto"  # auto | paddle | ppocrv6 | manga_ocr
     inpainter: str = "opencv"  # opencv | lama
     style_engine: str = "kmeans"  # kmeans | yuzu

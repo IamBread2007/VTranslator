@@ -51,7 +51,11 @@ class GoogleTranslator:
             timeout=self.timeout_s,
         )
         if r.status_code != 200:
-            raise TranslationError(f"Google Translate HTTP {r.status_code}")
+            raise TranslationError(
+                f"Google Translate HTTP {r.status_code}",
+                status_code=r.status_code,
+                retry_after=r.headers.get("retry-after"),
+            )
         try:
             # The payload is a top-level list: payload[0] holds one segment per
             # sentence/line; each segment's first element is its translated
@@ -81,6 +85,8 @@ class GoogleTranslator:
         prev_context: Sequence[str],
         warnings: list[str] | None = None,
         glossary: Sequence[dict[str, str]] = (),
+        address_rules: Sequence[object] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
         # The endpoint is per-text, so each region gets its own POST; one page is
         # a handful of calls and a burst of concurrent ones gets rate limited.

@@ -5,26 +5,36 @@ import httpx
 import pytest
 from PIL import Image
 
-from mt.schemas import Box
+from mt.schemas import AddressEntry, Box
 from mt.translator import (
     _SHARED_RULES,
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     TEXT_SYSTEM_PROMPT,
+    HyMt3Translator,
     LlmTranslator,
     TranslationError,
+    TranslationResult,
     _parse_reply,
+    build_hymt3_prompt,
     build_messages,
     build_vision_images,
+    is_hymt3_model,
+    parse_hymt3_reply,
     parse_translations,
+    response_schema,
 )
 
 
-def test_prompt_version_is_bumped_past_the_partial_page_entries():
+def test_prompt_version_is_bumped_past_the_generic_llm_prompt_entries():
     # v5 cache entries can hold pages that ended at 1 id because a reply that
     # salvaged a pair from non-JSON stopped the page instead of continuing into
     # the fallback; the version bump is what makes those entries stale.
-    assert PROMPT_VERSION == "6"
+    # v7: Hy-MT3 models get the plain delimiter prompt instead of the JSON
+    # prompt, so v6 entries for those models are stale too.
+    # v8: prompts ask for directional address rules and a bounded zoom-in
+    # visual pronoun check, so v7 entries are stale.
+    assert PROMPT_VERSION == "8"
 
 
 def test_parse_plain_json():
@@ -632,24 +642,28 @@ def _translated_ok(req):
     return httpx.Response(200, json=_ok('{"translations":[{"id":1,"text":"dich"}]}'))
 
 
-VISION_PROMPT_V3 = """You translate comics (manga, manhwa, manhua, webtoon).
+VISION_PROMPT_V8 = """You translate comics (manga, manhwa, manhua, webtoon).
 You receive images of ONE page with numbered labels and the OCR text of each
 labeled region. Rules:
 - Use the visuals to understand context, emotion and who is speaking.
 - If OCR text is clearly wrong and the image is readable, fix it before translating.
+If the speaker or listener of a bubble is visually unclear and knowing it would change the Vietnamese pronouns, you may optionally add "address_image_requests": [{"id": <int>, "view": "panel" | "previous"}] (at most 3 items, only for bubbles where the artwork would settle who is speaking).
 - For Vietnamese, choose pronouns (anh/em/tao/mày/cậu/tớ/...) that fit the
   characters' relationship and tone.
 - Keep proper names consistent with the previous context.
 - Translate concisely so the text fits inside its bubble.
 - Keep a glossary of recurring names, terms and the address pronouns chosen for each
   speaker pair, so later pages stay consistent.
+- Before translating Vietnamese dialogue, identify the speaker, the listener and their relationship or scene for each line.
+- Pronoun choice is directional: keep `speaker -> listener` separate from `listener -> speaker`. Apply these rules only to direct speech, never to narration, inner thoughts, quotations or third-person references.
+- Optionally add "address_decisions": [{"id": <int>, "speaker": "<name/role>", "listener": "<name/role>", "scene": "<short label>", "self_form": "<vi self pronoun or ''>", "address_form": "<vi listener form or ''>"}] (at most 12 items, only for lines of clear direct speech).
 - Output ONLY JSON: {"translations":[{"id":<int>,"text":"<translation>"}],
   "glossary":[{"term":"<source>","translation":"<vi>","note":"<pronoun or context>"}]}
   with one translation per given id. "glossary" may be empty."""
 
 
 def test_vision_prompt_is_byte_identical_to_the_shipped_prompt():
-    assert SYSTEM_PROMPT == VISION_PROMPT_V3
+    assert SYSTEM_PROMPT == VISION_PROMPT_V8
 
 
 def test_both_prompts_end_with_the_same_shared_rules():
@@ -860,3 +874,728 @@ def test_async_path_falls_back_without_the_schema_too():
 
     assert asyncio.run(run()) == {1: "ok"}
     assert ["response_format" in b for b in sent] == [True, False]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "hy-mt3",
+        "Hy-MT3-30B-A3B",
+        "kalle07/Hy-MT3-7B-heresy-ara-GGUF:Q4_K_M",
+        "tencent/Hy_MT3-7B",
+    ],
+)
+def test_is_hymt3_model_matches_the_hymt3_family(model):
+    assert is_hymt3_model(model)
+
+
+@pytest.mark.parametrize("model", ["gemma", "qwen2.5-vl", "hy-mt2", "llama-3.1"])
+def test_is_hymt3_model_ignores_other_models(model):
+    assert not is_hymt3_model(model)
+
+
+def test_hymt3_prompt_uses_the_models_plain_delimiter_format():
+    prompt = build_hymt3_prompt([(1, "こんにちは"), (2, "さようなら")], "vi")
+    assert "into Vietnamese" in prompt
+    assert "retain the exact same number of delimiters" in prompt
+    assert '<t id="1">こんにちは</t>' in prompt
+    assert '<t id="2">さようなら</t>' in prompt
+    assert "Reference the following translations" not in prompt
+    assert "[Background Information]" not in prompt
+
+
+def test_hymt3_prompt_carries_glossary_and_background():
+    prompt = build_hymt3_prompt(
+        [(1, "x")],
+        "vi",
+        ["câu trước"],
+        [{"term": "Yuki", "translation": "Yuki", "note": "em gái"}],
+    )
+    assert "Reference the following translations:" in prompt
+    assert "Yuki translates to Yuki (em gái)" in prompt
+    assert "[Background Information]" in prompt
+    assert "câu trước" in prompt
+    assert "taking the provided background information into consideration" in prompt
+    assert prompt.index("Reference the following translations:") < prompt.index(
+        "[Background Information]"
+    )
+
+
+def test_parse_hymt3_reply_reads_tagged_translations_and_ignores_other_ids():
+    raw = (
+        "Đây là bản dịch:\n"
+        '<t id="2">Hai</t>\n'
+        '<t id="1">Một</t>\n'
+        '<t id="9">Không hỏi</t>'
+    )
+    assert parse_hymt3_reply(raw, {1, 2}) == {1: "Một", 2: "Hai"}
+
+
+def test_parse_hymt3_reply_handles_multiline_text_and_single_quotes():
+    raw = "<t id='1'>dòng một\ndòng hai</t>"
+    assert parse_hymt3_reply(raw, {1}) == {1: "dòng một\ndòng hai"}
+
+
+def _hymt3(handler, **kwargs):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return HyMt3Translator("http://llm", "k", "hy-mt3", client=client, **kwargs)
+
+
+def _async_hymt3(handler):
+    return HyMt3Translator(
+        "http://llm",
+        "k",
+        "hy-mt3",
+        async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+
+def test_hymt3_translate_sends_one_plain_user_message_without_schema():
+    sent = {}
+
+    def capture(req):
+        sent["body"] = json.loads(req.content)
+        return httpx.Response(200, json=_ok('<t id="1">Xin chào</t>'))
+
+    out = _hymt3(capture).translate(
+        Image.new("RGB", (50, 50)), _items("こんにちは"), "ja", "vi", []
+    )
+    assert out == {1: "Xin chào"}
+    body = sent["body"]
+    assert body["model"] == "hy-mt3"
+    assert len(body["messages"]) == 1
+    assert body["messages"][0]["role"] == "user"
+    assert isinstance(body["messages"][0]["content"], str)
+    assert '<t id="1">こんにちは</t>' in body["messages"][0]["content"]
+    assert "response_format" not in body
+    assert body["temperature"] == 0.7
+    assert body["top_p"] == 1.0
+
+
+def test_hymt3_vision_option_does_not_attach_page_images():
+    sent = {}
+
+    def capture(req):
+        sent["body"] = json.loads(req.content)
+        return httpx.Response(200, json=_ok('<t id="1">Xin chào</t>'))
+
+    _hymt3(capture, vision=True).translate(
+        Image.new("RGB", (50, 50)), _items("こんにちは"), "ja", "vi", []
+    )
+    assert isinstance(sent["body"]["messages"][0]["content"], str)
+
+
+def test_hymt3_skipped_ids_are_asked_again_and_glossary_is_kept():
+    replies = [
+        '<t id="1">mot</t>',
+        '<t id="2">hai</t>\n<t id="3">ba</t>',
+    ]
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(replies[len(sent) - 1]))
+
+    glossary = [{"term": "Yuki", "translation": "Yuki", "note": "em gái"}]
+    res = _hymt3(handler).translate_full(
+        Image.new("RGB", (50, 50)),
+        _three_items(),
+        "ja",
+        "vi",
+        ["câu trước"],
+        glossary=glossary,
+    )
+    assert res.translations == {1: "mot", 2: "hai", 3: "ba"}
+    assert res.glossary == glossary
+    assert len(sent) == 2
+    assert all("response_format" not in body for body in sent)
+    first = sent[0]["messages"][0]["content"]
+    assert "Yuki translates to Yuki" in first
+    assert "[Background Information]" in first
+    assert "câu trước" in first
+    assert '<t id="1">line one</t>' in first
+    ask = sent[1]["messages"][0]["content"]
+    assert '<t id="2">line two</t>' in ask and '<t id="3">line three</t>' in ask
+    assert "line one" not in ask
+
+
+def test_hymt3_follow_up_that_adds_nothing_falls_back_to_one_region_at_a_time():
+    replies = [
+        '<t id="1">mot</t>',
+        '<t id="1">mot</t>',
+        '<t id="2">hai</t>',
+        '<t id="3">ba</t>',
+    ]
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(replies[len(sent) - 1]))
+
+    out = _hymt3(handler).translate(
+        Image.new("RGB", (50, 50)), _three_items(), "ja", "vi", []
+    )
+    assert out == {1: "mot", 2: "hai", 3: "ba"}
+    assert len(sent) == 4
+    ask_two = sent[2]["messages"][0]["content"]
+    ask_three = sent[3]["messages"][0]["content"]
+    assert '<t id="2">line two</t>' in ask_two
+    assert "line one" not in ask_two
+    assert '<t id="3">line three</t>' in ask_three
+
+
+def test_hymt3_async_path_reasks_skipped_ids():
+    replies = [
+        '<t id="1">mot</t>',
+        '<t id="2">hai</t>\n<t id="3">ba</t>',
+    ]
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(replies[len(sent) - 1]))
+
+    async def run():
+        return await _async_hymt3(handler).translate_async(
+            Image.new("RGB", (50, 50)), _three_items(), "ja", "vi", []
+        )
+
+    assert asyncio.run(run()) == {1: "mot", 2: "hai", 3: "ba"}
+    assert len(sent) == 2
+    assert all("response_format" not in body for body in sent)
+    ask = sent[1]["messages"][0]["content"]
+    assert '<t id="2">line two</t>' in ask and "line one" not in ask
+
+
+# ---------- Wave 2A: address rules, visual check, status metadata ----------
+
+
+def test_translation_error_carries_status_and_retry_after_sync():
+    def handler(req):
+        return httpx.Response(
+            429, json={"error": "slow down"}, headers={"retry-after": "45"}
+        )
+
+    with pytest.raises(TranslationError) as raised:
+        _translator(handler).translate(
+            Image.new("RGB", (50, 50)), _items("x"), "ja", "vi", []
+        )
+    assert raised.value.status_code == 429
+    assert raised.value.retry_after == "45"
+
+
+def test_translation_error_carries_status_and_retry_after_async():
+    def handler(req):
+        return httpx.Response(
+            429, json={"error": "slow down"}, headers={"retry-after": "45"}
+        )
+
+    async def run():
+        await _async_translator(handler).translate_async(
+            Image.new("RGB", (50, 50)), _items("x"), "ja", "vi", []
+        )
+
+    with pytest.raises(TranslationError) as raised:
+        asyncio.run(run())
+    assert raised.value.status_code == 429
+    assert raised.value.retry_after == "45"
+
+
+def test_build_messages_includes_directional_address_rules_and_skips_blank():
+    model_rule = AddressEntry(
+        speaker="An",
+        listener="Binh",
+        scene="classroom",
+        self_form="anh",
+        address_form="em",
+    )
+    dict_rule = {
+        "speaker": "Binh",
+        "listener": "An",
+        "scene": "",
+        "self_form": "em",
+        "address_form": "anh",
+    }
+    msgs = build_messages(
+        [],
+        [(1, "x")],
+        "ja",
+        "vi",
+        [],
+        address_rules=[
+            model_rule,
+            dict_rule,
+            {"speaker": "", "listener": "Ghost", "self_form": "anh"},
+            {"speaker": "Ghost", "listener": "", "address_form": "em"},
+        ],
+    )
+    text = next(p["text"] for p in msgs[-1]["content"] if p["type"] == "text")
+    assert '- An -> Binh (classroom): self="anh", address="em"' in text
+    assert '- Binh -> An: self="em", address="anh"' in text
+    assert "Ghost" not in text
+
+
+def test_response_schema_includes_address_decisions_and_optional_zoom_requests():
+    base = response_schema([1, 2])["json_schema"]["schema"]
+    assert "address_decisions" in base["properties"]
+    assert "address_decisions" in base["required"]
+    assert "address_image_requests" not in base["properties"]
+    assert "address_image_requests" not in base["required"]
+
+    zoomed = response_schema([1, 2], include_zoom_requests=True)["json_schema"][
+        "schema"
+    ]
+    assert "address_image_requests" in zoomed["properties"]
+    assert "address_image_requests" in zoomed["required"]
+
+
+def test_text_only_request_schema_omits_zoom_requests():
+    t, sent = _sent_translator(_translated_ok, vision=False)
+    t.translate(Image.new("RGB", (50, 50)), _items("x"), "ja", "vi", [])
+    props = sent["json"]["response_format"]["json_schema"]["schema"]["properties"]
+    assert "address_decisions" in props
+    assert "address_image_requests" not in props
+
+
+def test_translate_full_merges_address_decisions_with_incoming_rules():
+    reply = (
+        '{"translations":[{"id":1,"text":"Anh không hiểu em."}],"glossary":[],'
+        '"address_decisions":[{"id":1,"speaker":"An","listener":"Binh",'
+        '"scene":"","self_form":"anh","address_form":"em"}]}'
+    )
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(reply))
+
+    incoming = AddressEntry(
+        speaker="Cu",
+        listener="Ty",
+        scene="home",
+        self_form="tôi",
+        address_form="cậu",
+        verified=True,
+    )
+    res = _translator(handler).translate_full(
+        Image.new("RGB", (60, 60), "white"),
+        _items("こんにちは"),
+        "ja",
+        "vi",
+        [],
+        address_rules=[incoming],
+    )
+    assert len(sent) == 1
+    assert "Cu -> Ty (home)" in _last_user_text(sent[0])
+    assert res.translations == {1: "Anh không hiểu em."}
+    by_pair = {(r["speaker"], r["listener"]): r for r in res.address_rules}
+    assert by_pair[("An", "Binh")] == {
+        "speaker": "An",
+        "listener": "Binh",
+        "scene": "",
+        "self_form": "anh",
+        "address_form": "em",
+        "verified": False,
+    }
+    assert by_pair[("Cu", "Ty")]["verified"] is True
+    assert by_pair[("Cu", "Ty")]["self_form"] == "tôi"
+
+
+def test_translate_async_full_merges_address_decisions_with_incoming_rules():
+    reply = (
+        '{"translations":[{"id":1,"text":"Anh không hiểu em."}],"glossary":[],'
+        '"address_decisions":[{"id":1,"speaker":"An","listener":"Binh",'
+        '"scene":"","self_form":"anh","address_form":"em"}]}'
+    )
+    sent = []
+
+    async def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(reply))
+
+    incoming = {
+        "speaker": "Cu",
+        "listener": "Ty",
+        "scene": "",
+        "self_form": "tôi",
+        "address_form": "cậu",
+        "verified": False,
+    }
+
+    async def run():
+        return await _async_translator(handler).translate_async_full(
+            Image.new("RGB", (60, 60), "white"),
+            _items("こんにちは"),
+            "ja",
+            "vi",
+            [],
+            address_rules=[incoming],
+        )
+
+    res = asyncio.run(run())
+    assert len(sent) == 1
+    by_pair = {(r["speaker"], r["listener"]): r for r in res.address_rules}
+    assert by_pair[("An", "Binh")]["self_form"] == "anh"
+    assert by_pair[("An", "Binh")]["address_form"] == "em"
+    assert by_pair[("Cu", "Ty")]["address_form"] == "cậu"
+
+
+def test_empty_items_preserve_incoming_address_rules_without_calling_llm():
+    calls = []
+    incoming = AddressEntry(
+        speaker="An", listener="Binh", self_form="anh", address_form="em"
+    )
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(200, json=_ok("{}"))
+
+    sync_res = _translator(handler).translate_full(
+        Image.new("RGB", (10, 10)),
+        [],
+        "ja",
+        "vi",
+        [],
+        address_rules=[incoming],
+    )
+    assert sync_res == TranslationResult(
+        translations={},
+        glossary=[],
+        address_rules=[incoming.model_dump()],
+    )
+
+    async def run():
+        return await _async_translator(handler).translate_async_full(
+            Image.new("RGB", (10, 10)),
+            [],
+            "ja",
+            "vi",
+            [],
+            address_rules=[incoming],
+        )
+
+    async_res = asyncio.run(run())
+    assert async_res == TranslationResult(
+        translations={},
+        glossary=[],
+        address_rules=[incoming.model_dump()],
+    )
+    assert calls == []
+
+
+def _review_images(body) -> list[str]:
+    content = body["messages"][-1]["content"]
+    return [
+        part["image_url"]["url"]
+        for part in content
+        if isinstance(part, dict) and part["type"] == "image_url"
+    ]
+
+
+def _review_text(body) -> str:
+    content = body["messages"][-1]["content"]
+    return next(part["text"] for part in content if part["type"] == "text")
+
+
+_MODEL_REQUEST_REPLY = (
+    '{"translations":[{"id":1,"text":"Tôi không hiểu cậu."}],"glossary":[],'
+    '"address_decisions":[],"address_image_requests":[{"id":1,"view":"previous"}]}'
+)
+_PATCH_REVIEW_REPLY = (
+    '{"address_repairs":[{"id":1,"speaker":"An","listener":"Binh","scene":"",'
+    '"self_form":"anh","address_form":"em",'
+    '"edits":[{"from":"Tôi","to":"anh"},{"from":"cậu","to":"em"}]}]}'
+)
+
+
+def test_zoom_in_visual_check_requested_by_model_uses_prev_page_sync():
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        content = _MODEL_REQUEST_REPLY if len(sent) == 1 else _PATCH_REVIEW_REPLY
+        return httpx.Response(200, json=_ok(content))
+
+    res = _translator(handler).translate_full(
+        Image.new("RGB", (300, 400), "white"),
+        _items("こんにちは"),
+        "ja",
+        "vi",
+        [],
+        prev_page=Image.new("RGB", (300, 400), "blue"),
+    )
+    assert len(sent) == 2
+    review_body = sent[1]
+    assert "response_format" not in review_body
+    imgs = _review_images(review_body)
+    assert len(imgs) == 2
+    assert all(url.startswith("data:image/jpeg;base64,") for url in imgs)
+    review_text = _review_text(review_body)
+    assert "bubble 1 with surrounding panel" in review_text
+    assert "end of previous page for bubble 1" in review_text
+    assert res.translations == {1: "Anh không hiểu em."}
+    assert res.address_rules == [
+        {
+            "speaker": "An",
+            "listener": "Binh",
+            "scene": "",
+            "self_form": "anh",
+            "address_form": "em",
+            "verified": True,
+        }
+    ]
+
+
+def test_zoom_in_visual_check_requested_by_model_async():
+    sent = []
+
+    async def handler(req):
+        sent.append(json.loads(req.content))
+        content = _MODEL_REQUEST_REPLY if len(sent) == 1 else _PATCH_REVIEW_REPLY
+        return httpx.Response(200, json=_ok(content))
+
+    async def run():
+        return await _async_translator(handler).translate_async_full(
+            Image.new("RGB", (300, 400), "white"),
+            _items("こんにちは"),
+            "ja",
+            "vi",
+            [],
+        )
+
+    res = asyncio.run(run())
+    assert len(sent) == 2
+    assert "response_format" not in sent[1]
+    imgs = _review_images(sent[1])
+    assert len(imgs) == 1
+    assert imgs[0].startswith("data:image/jpeg;base64,")
+    assert res.translations == {1: "Anh không hiểu em."}
+    assert [r["verified"] for r in res.address_rules] == [True]
+
+
+_HEURISTIC_REPLY = (
+    '{"translations":[{"id":1,"text":"Ta sẽ đưa ngài về."}],"glossary":[],'
+    '"address_decisions":[{"id":1,"speaker":"An","listener":"Binh",'
+    '"scene":"","self_form":"ta","address_form":"ngài"}]}'
+)
+_HEURISTIC_REVIEW_REPLY = (
+    '{"address_repairs":[{"id":1,"speaker":"An","listener":"Binh","scene":"",'
+    '"self_form":"anh","address_form":"em",'
+    '"edits":[{"from":"Ta","to":"anh"},{"from":"ngài","to":"em"}]}]}'
+)
+
+
+def test_heuristic_pronoun_suspect_triggers_zoom_in_sync():
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        content = _HEURISTIC_REPLY if len(sent) == 1 else _HEURISTIC_REVIEW_REPLY
+        return httpx.Response(200, json=_ok(content))
+
+    res = _translator(handler).translate_full(
+        Image.new("RGB", (300, 300), "white"),
+        _items("こんにちは"),
+        "ja",
+        "vi",
+        [],
+    )
+    assert len(sent) == 2
+    assert "response_format" not in sent[1]
+    assert "bubble 1 with surrounding panel" in _review_text(sent[1])
+    assert res.translations == {1: "Anh sẽ đưa em về."}
+    assert res.address_rules == [
+        {
+            "speaker": "An",
+            "listener": "Binh",
+            "scene": "",
+            "self_form": "anh",
+            "address_form": "em",
+            "verified": True,
+        }
+    ]
+
+
+def test_heuristic_pronoun_suspect_triggers_zoom_in_async():
+    sent = []
+
+    async def handler(req):
+        sent.append(json.loads(req.content))
+        content = _HEURISTIC_REPLY if len(sent) == 1 else _HEURISTIC_REVIEW_REPLY
+        return httpx.Response(200, json=_ok(content))
+
+    async def run():
+        return await _async_translator(handler).translate_async_full(
+            Image.new("RGB", (300, 300), "white"),
+            _items("こんにちは"),
+            "ja",
+            "vi",
+            [],
+        )
+
+    res = asyncio.run(run())
+    assert len(sent) == 2
+    assert "response_format" not in sent[1]
+    assert res.translations == {1: "Anh sẽ đưa em về."}
+    assert [r["verified"] for r in res.address_rules] == [True]
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+def test_zoom_in_failure_is_fail_open(use_async):
+    calls = []
+
+    def handler(req):
+        calls.append(json.loads(req.content))
+        if len(calls) == 1:
+            return httpx.Response(200, json=_ok(_MODEL_REQUEST_REPLY))
+        return httpx.Response(500, json={"error": "boom"})
+
+    warnings = []
+    page = Image.new("RGB", (120, 120), "white")
+    if use_async:
+
+        async def run():
+            return await _async_translator(handler).translate_async_full(
+                page,
+                _items("こんにちは"),
+                "ja",
+                "vi",
+                [],
+                warnings=warnings,
+            )
+
+        res = asyncio.run(run())
+    else:
+        res = _translator(handler).translate_full(
+            page, _items("こんにちは"), "ja", "vi", [], warnings=warnings
+        )
+    assert len(calls) == 2
+    assert res.translations == {1: "Tôi không hiểu cậu."}
+    assert res.address_rules == []
+    assert warnings == ["visual pronoun check skipped"]
+
+
+def test_zoom_in_cancellation_propagates():
+    calls = []
+
+    async def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(200, json=_ok(_MODEL_REQUEST_REPLY))
+        raise asyncio.CancelledError
+
+    warnings = []
+
+    async def run():
+        await _async_translator(handler).translate_async_full(
+            Image.new("RGB", (60, 60), "white"),
+            _items("こんにちは"),
+            "ja",
+            "vi",
+            [],
+            warnings=warnings,
+        )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())
+    assert len(calls) == 2
+    assert warnings == []
+
+
+def test_zoom_in_visual_check_skipped_when_vision_disabled():
+    calls = []
+
+    def handler(req):
+        calls.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(_MODEL_REQUEST_REPLY))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    t = LlmTranslator("http://llm", "k", "m", client=client, vision=False)
+    res = t.translate_full(
+        Image.new("RGB", (60, 60), "white"), _items("こんにちは"), "ja", "vi", []
+    )
+    assert len(calls) == 1
+    assert res.translations == {1: "Tôi không hiểu cậu."}
+    assert res.address_rules == []
+
+
+def test_zoom_and_address_decisions_skipped_when_target_not_vietnamese():
+    calls = []
+    reply = (
+        '{"translations":[{"id":1,"text":"Anh không hiểu em."}],"glossary":[],'
+        '"address_decisions":[{"id":1,"speaker":"An","listener":"Binh",'
+        '"scene":"","self_form":"anh","address_form":"em"}],'
+        '"address_image_requests":[{"id":1,"view":"panel"}]}'
+    )
+
+    def handler(req):
+        calls.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok(reply))
+
+    incoming = AddressEntry(
+        speaker="Cu", listener="Ty", self_form="tôi", address_form="cậu"
+    )
+    res = _translator(handler).translate_full(
+        Image.new("RGB", (60, 60), "white"),
+        _items("こんにちは"),
+        "ja",
+        "en",
+        [],
+        address_rules=[incoming],
+    )
+    assert len(calls) == 1
+    assert res.translations == {1: "Anh không hiểu em."}
+    assert res.address_rules == [incoming.model_dump()]
+
+
+def test_hymt3_preserves_incoming_address_rules_and_prev_page():
+    incoming = AddressEntry(
+        speaker="An", listener="Binh", self_form="anh", address_form="em"
+    )
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json=_ok('<t id="1">Xin chào</t>'))
+
+    res = _hymt3(handler).translate_full(
+        Image.new("RGB", (60, 60), "white"),
+        _items("こんにちは"),
+        "ja",
+        "vi",
+        [],
+        address_rules=[incoming],
+        prev_page=Image.new("RGB", (60, 60), "blue"),
+    )
+    assert len(sent) == 1
+    assert res.translations == {1: "Xin chào"}
+    assert res.address_rules == [incoming.model_dump()]
+
+
+def test_hymt3_async_preserves_incoming_address_rules():
+    incoming = {
+        "speaker": "An",
+        "listener": "Binh",
+        "scene": "",
+        "self_form": "anh",
+        "address_form": "em",
+        "verified": False,
+    }
+
+    async def handler(req):
+        return httpx.Response(200, json=_ok('<t id="1">Xin chào</t>'))
+
+    async def run():
+        return await _async_hymt3(handler).translate_async_full(
+            Image.new("RGB", (60, 60), "white"),
+            _items("こんにちは"),
+            "ja",
+            "vi",
+            [],
+            address_rules=[incoming],
+            prev_page=Image.new("RGB", (60, 60), "blue"),
+        )
+
+    res = asyncio.run(run())
+    assert res.translations == {1: "Xin chào"}
+    assert res.address_rules == [incoming]

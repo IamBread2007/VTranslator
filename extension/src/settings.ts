@@ -1,4 +1,4 @@
-import type { SourceLang } from "./types";
+import type { LlmStrategy, SourceLang } from "./types";
 import { narrowReaderModes, type ReaderMode } from "./sites";
 
 // The provider profile lives only in chrome.storage.local: sync would replicate
@@ -13,11 +13,16 @@ export interface ProviderSettings {
   vision: boolean;
 }
 
+export const MAX_FALLBACK_PROVIDERS = 8;
+
 export interface Settings {
   serverUrl: string;
   sourceLang: SourceLang;
   targetLang: string;
   provider: ProviderSettings;
+  /** Ordered backup profiles; part of the credential set so local-only too. */
+  fallbackProviders: ProviderSettings[];
+  providerStrategy: LlmStrategy;
   /** hostname -> reader layout, for sites the user declared a comic reader. */
   readerModes: Record<string, ReaderMode>;
   /** Unique pages a batch may dispatch before the user is asked to confirm. */
@@ -33,6 +38,8 @@ export const DEFAULTS: Settings = {
   // Empty URL and model mean "no profile saved", so the server keeps its .env
   // fallback. Vision defaults on because that is the pre-provider behavior.
   provider: { kind: "openai", baseUrl: "", apiKey: "", model: "", vision: true },
+  fallbackProviders: [],
+  providerStrategy: "failover",
   readerModes: {},
   consentThreshold: 10,
   maxPages: 60,
@@ -46,7 +53,7 @@ const SYNC_KEYS = [
   "consentThreshold",
   "maxPages",
 ] as const;
-const LOCAL_KEYS = ["provider"] as const;
+const LOCAL_KEYS = ["provider", "fallbackProviders", "providerStrategy"] as const;
 
 const SOURCE_LANGS: readonly SourceLang[] = [
   "auto",
@@ -89,6 +96,21 @@ function narrowProvider(raw: unknown): ProviderSettings {
   };
 }
 
+function narrowFallbacks(raw: unknown): ProviderSettings[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProviderSettings[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    out.push(narrowProvider(entry));
+    if (out.length >= MAX_FALLBACK_PROVIDERS) break;
+  }
+  return out;
+}
+
+function narrowStrategy(raw: unknown): LlmStrategy {
+  return raw === "round_robin" ? "round_robin" : "failover";
+}
+
 /**
  * Coerce an untrusted stored count to a whole number of at least 1.
  *
@@ -112,6 +134,8 @@ function narrow(raw: Record<string, unknown>): Settings {
     sourceLang: asLang(raw.sourceLang),
     targetLang: asStr(raw.targetLang, DEFAULTS.targetLang),
     provider: narrowProvider(raw.provider),
+    fallbackProviders: narrowFallbacks(raw.fallbackProviders),
+    providerStrategy: narrowStrategy(raw.providerStrategy),
     readerModes: narrowReaderModes(raw.readerModes),
     consentThreshold: asPositiveInt(raw.consentThreshold, DEFAULTS.consentThreshold),
     maxPages: asPositiveInt(raw.maxPages, DEFAULTS.maxPages),
@@ -135,5 +159,9 @@ export async function saveSettings(s: Settings): Promise<void> {
     consentThreshold: asPositiveInt(s.consentThreshold, DEFAULTS.consentThreshold),
     maxPages: asPositiveInt(s.maxPages, DEFAULTS.maxPages),
   });
-  await chrome.storage.local.set({ provider: narrowProvider(s.provider) });
+  await chrome.storage.local.set({
+    provider: narrowProvider(s.provider),
+    fallbackProviders: narrowFallbacks(s.fallbackProviders),
+    providerStrategy: narrowStrategy(s.providerStrategy),
+  });
 }

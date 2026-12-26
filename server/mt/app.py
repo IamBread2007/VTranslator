@@ -1,7 +1,8 @@
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import (
     Depends,
@@ -23,7 +24,12 @@ from mt.pipeline import (
     ProviderNotConfiguredError,
     UnsupportedImageError,
 )
-from mt.schemas import TranslateOptions, TranslateResponse
+from mt.schemas import (
+    CropTranslateOptions,
+    CropTranslateResponse,
+    TranslateOptions,
+    TranslateResponse,
+)
 from mt.translator import TranslationError
 
 READ_CHUNK = 1024 * 1024
@@ -38,30 +44,32 @@ class ClientGone(Exception):
     """The caller vanished mid-request; nobody will read any response."""
 
 
+async def _invoke(
+    pipeline: Any, async_attr: str, sync_attr: str, data: bytes, opts: Any
+) -> Any:
+    runner = getattr(pipeline, async_attr, None)
+    if runner is not None:
+        return await runner(data, opts)
+    return await run_in_threadpool(getattr(pipeline, sync_attr), data, opts)
+
+
 async def _run_observing_client(
-    request: Request, pipeline, data: bytes, opts: TranslateOptions
-) -> TranslateResponse:
+    request: Request, start: Callable[[], Awaitable[Any]]
+) -> Any:
     """Run the pipeline, cancelling it if the client disconnects.
 
     Without this the server would keep paying for the upstream call after the
     user pressed Stop, because the only signal that anyone still wants the answer
     is the socket going away.
 
-    A pipeline that implements `run_async` is awaited directly, so cancelling the
-    task tears down the outbound LLM request. One that only has the synchronous
-    `run` is pushed to a thread, where a cancel cannot kill it: the task still
-    unwinds and the client is released, but the in-flight inference finishes.
-    That difference is inherent to thread-bound CPU work and is not hidden.
+    A pipeline that implements `run_async` / `translate_crop_async` is awaited
+    directly, so cancelling the task tears down the outbound LLM request. One
+    that only has the synchronous entry point is pushed to a thread, where a
+    cancel cannot kill it: the task still unwinds and the client is released,
+    but the in-flight inference finishes. That difference is inherent to
+    thread-bound CPU work and is not hidden.
     """
-    runner = getattr(pipeline, "run_async", None)
-    if runner is None:
-
-        async def in_thread() -> TranslateResponse:
-            return await run_in_threadpool(pipeline.run, data, opts)
-
-        job: asyncio.Task[TranslateResponse] = asyncio.create_task(in_thread())
-    else:
-        job = asyncio.create_task(runner(data, opts))
+    job = asyncio.create_task(start())
 
     # A grace window before the disconnect signal is trusted. Some transports
     # report a fully consumed request body as "disconnected" the moment the
@@ -83,6 +91,25 @@ async def _run_observing_client(
     except BaseException:
         job.cancel()
         raise
+
+
+async def _observed(request: Request, start: Callable[[], Awaitable[Any]]) -> Any:
+    """Map every failure mode of a translation request to its HTTP status."""
+    try:
+        return await _run_observing_client(request, start)
+    except ClientGone as e:
+        # Nothing can be delivered and nobody will read it. Raising 499 keeps
+        # the outcome visible in the log rather than looking like a successful
+        # translation that the client somehow ignored.
+        raise HTTPException(status_code=499, detail="client disconnected") from e
+    except ProviderNotConfiguredError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except ImageTooLargeError as e:
+        raise HTTPException(status_code=413, detail=str(e)) from e
+    except UnsupportedImageError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except TranslationError as e:
+        raise HTTPException(status_code=502, detail=str(e)[:300]) from e
 
 
 async def _read_capped(upload: UploadFile, cap: int) -> bytes:
@@ -130,20 +157,31 @@ def create_app(settings: Settings, pipeline=None) -> FastAPI:
         data = await _read_capped(image, settings.max_image_bytes)
         if app.state.pipeline is None:
             raise HTTPException(status_code=503, detail="pipeline not configured")
+        pipeline = app.state.pipeline
+        return await _observed(
+            request,
+            lambda: _invoke(pipeline, "run_async", "run", data, opts),
+        )
+
+    @app.post("/translate-crop", dependencies=[Depends(local_caller)])
+    async def translate_crop(
+        image: Annotated[UploadFile, File()],
+        options: Annotated[str, Form()] = "{}",
+        request: Request = None,  # type: ignore[assignment]
+    ) -> CropTranslateResponse:
         try:
-            return await _run_observing_client(request, app.state.pipeline, data, opts)
-        except ClientGone:
-            # Nothing can be delivered and nobody will read it. Re-raising as 499
-            # keeps the outcome visible in the log rather than looking like a
-            # successful translation that the client somehow ignored.
-            raise HTTPException(status_code=499, detail="client disconnected")
-        except ProviderNotConfiguredError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
-        except ImageTooLargeError as e:
-            raise HTTPException(status_code=413, detail=str(e)) from e
-        except UnsupportedImageError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-        except TranslationError as e:
-            raise HTTPException(status_code=502, detail=str(e)[:300]) from e
+            opts = CropTranslateOptions.model_validate_json(options)
+        except ValidationError as e:
+            raise HTTPException(status_code=422, detail="invalid options") from e
+        data = await _read_capped(image, settings.max_image_bytes)
+        if app.state.pipeline is None:
+            raise HTTPException(status_code=503, detail="pipeline not configured")
+        pipeline = app.state.pipeline
+        return await _observed(
+            request,
+            lambda: _invoke(
+                pipeline, "translate_crop_async", "translate_crop", data, opts
+            ),
+        )
 
     return app

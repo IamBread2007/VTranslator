@@ -5,6 +5,7 @@
   "version": "1.3.2",
   "scripts": {
     "build": "node build.mjs",
+    "package": "node ../scripts/package-release.mjs",
     "prebuild": "npm run wasm:build",
     "wasm:build": "wasm-pack build core --target web --out-dir pkg --release",
     "test": "vitest run",

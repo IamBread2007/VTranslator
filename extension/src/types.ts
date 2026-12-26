@@ -53,9 +53,30 @@ export interface TranslateOptions {
   source_lang: SourceLang;
   target_lang: string;
   prev_context: string[];
+  glossary?: GlossaryEntry[];
+  address_rules?: AddressEntry[];
   /** Absent when no usable provider profile is saved, so the server uses .env. */
   llm?: LlmOptions;
+  llm_fallbacks?: LlmOptions[];
+  llm_strategy?: LlmStrategy;
 }
+
+export interface GlossaryEntry {
+  term: string;
+  translation: string;
+  note: string;
+}
+
+export interface AddressEntry {
+  speaker: string;
+  listener: string;
+  scene: string;
+  self_form: string;
+  address_form: string;
+  verified?: boolean;
+}
+
+export type LlmStrategy = "failover" | "round_robin";
 
 /**
  * Page bytes relayed from the content script to the service worker.
@@ -78,4 +99,20 @@ export interface TranslateResponse {
   resolved_source_lang: ResolvedLang;
   blocks: Block[];
   warnings: string[];
+  glossary?: GlossaryEntry[];
+  address_rules?: AddressEntry[];
+}
+
+export interface CropTranslateOptions extends TranslateOptions {
+  crop_box: Box;
+}
+
+export interface CropTranslateResponse {
+  crop_box: Box;
+  crop_inpainted_png: string;
+  blocks: Block[];
+  resolved_source_lang: ResolvedLang;
+  warnings: string[];
+  glossary?: GlossaryEntry[];
+  address_rules?: AddressEntry[];
 }

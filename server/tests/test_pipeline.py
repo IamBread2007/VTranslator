@@ -9,13 +9,33 @@ import pytest
 from PIL import Image, ImageDraw
 
 import mt.pipeline as pipeline_module
-from mt.__main__ import build_pipeline
+from mt.__main__ import _parse_env_fallbacks, build_pipeline
 from mt.config import Settings
+from mt.google import GoogleTranslator
 from mt.ocr import OcrResult
-from mt.pipeline import ImageTooLargeError, Pipeline, UnsupportedImageError
-from mt.schemas import Box, GlossaryEntry, LlmOptions, Style, TranslateOptions
+from mt.pipeline import (
+    ImageTooLargeError,
+    Pipeline,
+    ProviderNotConfiguredError,
+    UnsupportedImageError,
+)
+from mt.pool import EndpointRegistry, EndpointSpec
+from mt.schemas import (
+    AddressEntry,
+    Box,
+    CropTranslateOptions,
+    GlossaryEntry,
+    LlmOptions,
+    Style,
+    TranslateOptions,
+)
 from mt.style import estimate_style
-from mt.translator import LlmTranslator, TranslationError
+from mt.translator import (
+    HyMt3Translator,
+    LlmTranslator,
+    TranslationError,
+    TranslationResult,
+)
 
 
 class FakeDet:
@@ -117,6 +137,10 @@ def make_pipeline(
     llm_base_url="http://fallback",
     llm_vision=True,
     translator_factory=None,
+    llm_api_key="",
+    env_fallbacks=(),
+    default_strategy="failover",
+    endpoint_registry=None,
 ):
     return Pipeline(
         detector=detector or FakeDet(default_text_items()),
@@ -130,6 +154,10 @@ def make_pipeline(
         llm_base_url=llm_base_url,
         llm_vision=llm_vision,
         translator_factory=translator_factory,
+        llm_api_key=llm_api_key,
+        env_fallbacks=env_fallbacks,
+        default_strategy=default_strategy,
+        endpoint_registry=endpoint_registry,
         perception_config={"detector": "fake"},
         max_image_bytes=max_image_bytes,
         max_dimension=max_dimension,
@@ -562,6 +590,42 @@ def test_llm_vision_env_reaches_the_pipeline(monkeypatch):
     assert build_pipeline(Settings(_env_file=None)).translator.vision is True
 
 
+def test_build_pipeline_selects_hymt3_translator_from_env(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
+    monkeypatch.setenv("LLM_MODEL", "hy-mt3")
+    monkeypatch.setenv("LLM_VISION", "false")
+    pipe = build_pipeline(Settings(_env_file=None))
+    tr = pipe.translator
+    assert isinstance(tr, HyMt3Translator)
+    assert tr.vision is False
+    asyncio.run(tr.aclose())
+
+
+def test_request_factory_selects_hymt3_for_a_saved_hymt3_profile():
+    pipe = build_pipeline(Settings(_env_file=None))
+    factory = pipe.translator_factory
+    assert factory is not None
+    hy = factory(
+        LlmOptions(
+            base_url="http://127.0.0.1:8080",
+            model="kalle07/Hy-MT3-7B-heresy-ara-GGUF:Q4_K_M",
+            vision=False,
+        )
+    )
+    other = factory(LlmOptions(base_url="http://127.0.0.1:11434/v1", model="qwen2.5"))
+    google = factory(LlmOptions(kind="google", base_url="", model=""))
+    assert isinstance(hy, HyMt3Translator)
+    assert type(other) is LlmTranslator
+    assert isinstance(google, GoogleTranslator)
+
+    async def close_all():
+        await hy.aclose()
+        await other.aclose()
+        await google.aclose()
+
+    asyncio.run(close_all())
+
+
 def test_rejects_too_many_pixels_before_rgb_decode(tmp_path):
     p = make_pipeline(tmp_path, max_pixels=10_000)
     with pytest.raises(ImageTooLargeError):
@@ -884,3 +948,704 @@ def test_stacked_speeches_in_a_tall_joined_bubble_split_top_and_bottom(tmp_path)
     top, bottom = sorted(r.blocks, key=lambda b: b.box.y)
     assert top.render_box.y + top.render_box.h <= bottom.render_box.y
     assert r.blocks[0].box.y < r.blocks[1].box.y
+
+
+# ---------- Wave 2A: address rules, pool wiring, retry, crop recovery ----------
+
+
+class ProviderTr:
+    """Owned translator usable by both the single and pooled translation paths."""
+
+    def __init__(self, fail_times=0, reply="Chữ"):
+        self.fail_times = fail_times
+        self.reply = reply
+        self.calls = 0
+        self.closed = 0
+        self.last_address_rules = None
+        self.last_prev_page = None
+
+    def translate_full(
+        self,
+        page,
+        items,
+        src,
+        tgt,
+        prev_context,
+        warnings=None,
+        glossary=(),
+        address_rules=(),
+        prev_page=None,
+    ):
+        self.calls += 1
+        self.last_address_rules = list(address_rules)
+        self.last_prev_page = prev_page
+        if self.calls <= self.fail_times:
+            raise TranslationError(
+                "LLM HTTP 429: slow down", status_code=429, retry_after="60"
+            )
+        return TranslationResult(
+            translations={it[0]: self.reply for it in items},
+            glossary=[],
+        )
+
+    async def aclose(self):
+        self.closed += 1
+
+
+class AddressTr:
+    def __init__(self):
+        self.calls = 0
+        self.received = []
+
+    def translate_full(
+        self,
+        page,
+        items,
+        src,
+        tgt,
+        prev_context,
+        warnings=None,
+        glossary=(),
+        address_rules=(),
+        prev_page=None,
+    ):
+        self.calls += 1
+        self.received.append((list(address_rules), prev_page))
+        return TranslationResult(
+            translations={it[0]: "dịch " + it[2] for it in items},
+            glossary=[],
+            address_rules=[
+                {
+                    "speaker": "An",
+                    "listener": "Binh",
+                    "scene": "",
+                    "self_form": "anh",
+                    "address_form": "em",
+                    "verified": False,
+                }
+            ],
+        )
+
+
+def test_address_rules_forwarded_returned_and_cached(tmp_path):
+    det = FakeDet(default_text_items())
+    tr = AddressTr()
+    p = make_pipeline(tmp_path, detector=det, translator=tr)
+
+    first = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert [r.model_dump() for r in first.address_rules] == [
+        {
+            "speaker": "An",
+            "listener": "Binh",
+            "scene": "",
+            "self_form": "anh",
+            "address_form": "em",
+            "verified": False,
+        }
+    ]
+    rules_in, prev = tr.received[0]
+    assert rules_in == []
+    assert prev is None
+
+    rule = AddressEntry(
+        speaker="An", listener="Binh", scene="", self_form="anh", address_form="em"
+    )
+    opts = TranslateOptions(source_lang="ja", address_rules=[rule])
+    second = p.run(_png(), opts)
+    assert tr.calls == 2
+    rules_in, prev = tr.received[1]
+    assert [r.model_dump() for r in rules_in] == [rule.model_dump()]
+    assert prev is not None and prev.size == (300, 300)
+    assert [r.model_dump() for r in second.address_rules] == [rule.model_dump()]
+
+    # Same rules hit the translation cache; perception was reused throughout.
+    third = p.run(_png(), opts)
+    assert tr.calls == 2
+    assert det.calls == 1
+    assert [r.model_dump() for r in third.address_rules] == [rule.model_dump()]
+    assert len(list((tmp_path / "translation").glob("*.json"))) == 2
+
+    # A fresh process reloads the stored rules from the cache.
+    tr2 = AddressTr()
+    p2 = make_pipeline(tmp_path, detector=FakeDet(default_text_items()), translator=tr2)
+    reloaded = p2.run(_png(), opts)
+    assert tr2.calls == 0
+    assert [r.model_dump() for r in reloaded.address_rules] == [rule.model_dump()]
+
+
+def test_changing_address_rules_invalidates_translation_only(tmp_path):
+    det = FakeDet(default_text_items())
+    tr = AddressTr()
+    p = make_pipeline(tmp_path, detector=det, translator=tr)
+    p.run(_png(), TranslateOptions(source_lang="ja"))
+    p.run(
+        _png(),
+        TranslateOptions(
+            source_lang="ja",
+            address_rules=[
+                AddressEntry(
+                    speaker="An",
+                    listener="Binh",
+                    scene="",
+                    self_form="anh",
+                    address_form="em",
+                )
+            ],
+        ),
+    )
+    assert det.calls == 1
+    assert tr.calls == 2
+
+
+def test_last_page_is_bounded_copy_for_prev_page_context(tmp_path):
+    tr = FakeTr()
+    p = make_pipeline(tmp_path, translator=tr)
+    p.run(_png((2000, 400)), TranslateOptions(source_lang="ja"))
+    assert p._last_page is not None
+    assert p._last_page.size == (1600, 320)
+
+
+def test_failover_uses_backup_and_cools_primary(tmp_path):
+    registry = EndpointRegistry()
+    created: dict[str, list[ProviderTr]] = {"primary": [], "backup": []}
+
+    def factory(llm: LlmOptions):
+        name = "primary" if llm.base_url == "http://primary" else "backup"
+        tr = ProviderTr(fail_times=5 if name == "primary" else 0)
+        created[name].append(tr)
+        return tr
+
+    p = make_pipeline(
+        tmp_path,
+        translator=None,
+        translator_factory=factory,
+        endpoint_registry=registry,
+    )
+    opts = TranslateOptions(
+        source_lang="ja",
+        llm=LlmOptions(base_url="http://primary", api_key="pkey", model="m"),
+        llm_fallbacks=[LlmOptions(base_url="http://backup", api_key="bkey", model="m")],
+    )
+    first = p.run(_png((300, 300)), opts)
+    assert first.blocks[0].translation == "Chữ"
+    assert len(created["primary"]) == 1
+    assert created["primary"][0].calls == 1
+    assert created["primary"][0].closed == 1
+    assert len(created["backup"]) == 1
+    assert created["backup"][0].calls == 1
+    assert created["backup"][0].closed == 1
+    primary_spec = EndpointSpec(base_url="http://primary", api_key="pkey", model="m")
+    backup_spec = EndpointSpec(base_url="http://backup", api_key="bkey", model="m")
+    assert registry.is_cooling_down(primary_spec)
+    assert not registry.is_cooling_down(backup_spec)
+
+    second = p.run(_png((301, 300)), opts)
+    assert second.blocks[0].translation == "Chữ"
+    # The cooled primary is skipped entirely; the backup answers again.
+    assert len(created["primary"]) == 1
+    assert len(created["backup"]) == 2
+    assert created["backup"][1].calls == 1
+    assert created["backup"][1].closed == 1
+
+
+def test_round_robin_alternates_providers(tmp_path):
+    registry = EndpointRegistry()
+    used: list[str] = []
+
+    def factory(llm: LlmOptions):
+        used.append(llm.base_url)
+        return ProviderTr()
+
+    p = make_pipeline(
+        tmp_path,
+        translator=None,
+        translator_factory=factory,
+        endpoint_registry=registry,
+    )
+    opts = TranslateOptions(
+        source_lang="ja",
+        llm=LlmOptions(base_url="http://a", model="m"),
+        llm_fallbacks=[LlmOptions(base_url="http://b", model="m")],
+        llm_strategy="round_robin",
+    )
+    p.run(_png((300, 300)), opts)
+    p.run(_png((301, 300)), opts)
+    assert used == ["http://a", "http://b"]
+
+
+def test_env_fallbacks_and_default_strategy_used_without_request_llm(tmp_path):
+    registry = EndpointRegistry()
+    used: list[str] = []
+
+    def factory(llm: LlmOptions):
+        used.append(llm.base_url)
+        return ProviderTr()
+
+    p = make_pipeline(
+        tmp_path,
+        translator=FakeTr(),
+        translator_factory=factory,
+        env_fallbacks=[LlmOptions(base_url="http://env-backup", model="m")],
+        default_strategy="round_robin",
+        endpoint_registry=registry,
+    )
+    opts = TranslateOptions(source_lang="ja")
+    p.run(_png((300, 300)), opts)
+    p.run(_png((301, 300)), opts)
+    assert used == ["http://fallback", "http://env-backup"]
+
+
+def test_env_primary_adapter_never_closes_shared_translator(tmp_path):
+    inner = ProviderTr()
+    p = make_pipeline(
+        tmp_path,
+        translator=inner,
+        translator_factory=None,
+        env_fallbacks=[LlmOptions(base_url="http://env-backup", model="m")],
+    )
+    resp = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert resp.blocks[0].translation == "Chữ"
+    assert inner.calls == 1
+    assert inner.closed == 0
+
+
+def test_changing_only_fallback_api_key_reuses_translation_cache(tmp_path, monkeypatch):
+    det = FakeDet(default_text_items())
+    created: list[ProviderTr] = []
+
+    def factory(_llm: LlmOptions):
+        tr = ProviderTr()
+        created.append(tr)
+        return tr
+
+    key_parts: list[tuple] = []
+    real_make_key = pipeline_module.make_key
+
+    def spy(*parts):
+        key_parts.append(parts)
+        return real_make_key(*parts)
+
+    monkeypatch.setattr(pipeline_module, "make_key", spy)
+    p = make_pipeline(
+        tmp_path, detector=det, translator=None, translator_factory=factory
+    )
+    for key in ("backup-secret-one", "backup-secret-two"):
+        p.run(
+            _png(),
+            TranslateOptions(
+                source_lang="ja",
+                llm=LlmOptions(
+                    base_url="http://primary",
+                    api_key="primary-secret",
+                    model="m",
+                ),
+                llm_fallbacks=[
+                    LlmOptions(
+                        base_url="http://backup",
+                        api_key=key,
+                        model="m2",
+                    )
+                ],
+            ),
+        )
+
+    assert det.calls == 1
+    assert len(created) == 1
+    assert created[0].calls == 1
+    assert created[0].closed == 1
+    material = json.dumps(key_parts, default=str)
+    for secret in ("backup-secret-one", "backup-secret-two", "primary-secret"):
+        assert secret not in material
+
+
+def test_build_pipeline_parses_env_fallbacks_and_strategy():
+    fallbacks = [
+        {
+            "base_url": "http://backup1",
+            "api_key": "secret-1",
+            "model": "m1",
+            "vision": False,
+        },
+        {"kind": "google", "base_url": "", "model": ""},
+    ]
+    s = Settings(
+        _env_file=None,
+        llm_base_url="http://primary",
+        llm_api_key="primary-secret",
+        llm_model="m",
+        llm_fallbacks_json=json.dumps(fallbacks),
+        llm_strategy="round_robin",
+    )
+    pipe = build_pipeline(s)
+    assert pipe.llm_api_key == "primary-secret"
+    assert [f.model_dump() for f in pipe.env_fallbacks] == [
+        LlmOptions.model_validate(f).model_dump() for f in fallbacks
+    ]
+    assert pipe.default_strategy == "round_robin"
+    assert pipe.translator is not None
+    asyncio.run(pipe.translator.aclose())
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{broken",
+        '{"base_url":"http://x","model":"m"}',
+        json.dumps([{"base_url": "http://x", "model": "m"}] * 9),
+        json.dumps([{"base_url": "ftp://x", "model": "m"}]),
+    ],
+)
+def test_build_pipeline_rejects_malformed_env_fallbacks(raw):
+    s = Settings(
+        _env_file=None,
+        llm_base_url="http://primary",
+        llm_model="m",
+        llm_fallbacks_json=raw,
+    )
+    with pytest.raises(SystemExit) as exc:
+        build_pipeline(s)
+    assert "Invalid LLM_FALLBACKS_JSON" in str(exc.value)
+
+
+def test_env_fallbacks_parser_blank_and_secret_safe_errors():
+    assert _parse_env_fallbacks("") == []
+    assert _parse_env_fallbacks("   ") == []
+    raw = json.dumps(
+        [{"base_url": "ftp://x", "model": "m", "api_key": "top-secret-key"}]
+    )
+    with pytest.raises(SystemExit) as exc:
+        _parse_env_fallbacks(raw)
+    assert "Invalid LLM_FALLBACKS_JSON" in str(exc.value)
+    assert "top-secret-key" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("source", "translated", "src", "tgt", "expected"),
+    [
+        ("テキスト", "テキスト", "ja", "ja", False),
+        ("テキスト", "", "ja", "vi", True),
+        ("テキスト", "   ", "ja", "vi", True),
+        ("テキスト", None, "ja", "vi", True),
+        ("テキスト", "Chữ", "ja", "vi", False),
+        ("https://example.com/a", "https://example.com/a", "en", "vi", False),
+        ("12345", "12345", "ja", "vi", False),
+        ("...!", "...!", "ja", "vi", False),
+        ("OK", "OK", "ja", "vi", False),
+        ("Sfx!", "Sfx!", "ja", "vi", False),
+        ("こんにちは", "こんにちは", "ja", "vi", True),
+        ("こ", "こ", "ja", "vi", False),
+        ("안녕하세요", "안녕하세요", "ko", "vi", True),
+        ("Hello world", "Hello world", "ja", "vi", True),
+        ("Xin chào bạn", "Xin chào bạn", "ja", "vi", False),
+        ("abcdef", "abcdef", "en", "vi", True),
+        ("abcde", "abcde", "en", "vi", False),
+    ],
+)
+def test_needs_untranslated_retry_rules(source, translated, src, tgt, expected):
+    assert (
+        pipeline_module._needs_untranslated_retry(source, translated, src, tgt)
+        is expected
+    )
+
+
+class EchoOnceTr:
+    def __init__(self):
+        self.calls: list[list[tuple[int, str]]] = []
+
+    def translate_full(
+        self, page, items, src, tgt, prev_context, warnings=None, glossary=()
+    ):
+        self.calls.append([(i, text) for i, _, text in items])
+        if len(self.calls) == 1:
+            return TranslationResult(
+                translations={i: text for i, _, text in items}, glossary=[]
+            )
+        return TranslationResult(
+            translations={i: "Bản dịch" for i, _, text in items}, glossary=[]
+        )
+
+
+def test_untranslated_echo_is_retried_once(tmp_path):
+    tr = EchoOnceTr()
+    p = make_pipeline(tmp_path, translator=tr)
+    r = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert [b.translation for b in r.blocks] == ["Bản dịch"]
+    assert tr.calls == [[(1, "テキスト")], [(1, "テキスト")]]
+
+
+@pytest.mark.parametrize("text", ["OK", "Sfx!"])
+def test_untranslated_short_tokens_are_not_retried(tmp_path, text):
+    class TokenOcr:
+        def read(self, crop):
+            return OcrResult(text=text, confidence=0.9)
+
+    class EchoTr:
+        def __init__(self):
+            self.calls = 0
+
+        def translate_full(
+            self, page, items, src, tgt, prev_context, warnings=None, glossary=()
+        ):
+            self.calls += 1
+            return TranslationResult(
+                translations={i: t for i, _, t in items}, glossary=[]
+            )
+
+    tr = EchoTr()
+    p = make_pipeline(tmp_path, ocr=TokenOcr(), translator=tr)
+    r = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert tr.calls == 1
+    assert [b.translation for b in r.blocks] == [text]
+
+
+class RetryFailingTr:
+    def __init__(self):
+        self.calls = 0
+
+    def translate_full(
+        self, page, items, src, tgt, prev_context, warnings=None, glossary=()
+    ):
+        self.calls += 1
+        if self.calls == 1:
+            return TranslationResult(
+                translations={i: text for i, _, text in items}, glossary=[]
+            )
+        raise TranslationError("retry boom")
+
+
+def test_untranslated_retry_failure_is_fail_open(tmp_path):
+    tr = RetryFailingTr()
+    p = make_pipeline(tmp_path, translator=tr)
+    r = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert tr.calls == 2
+    assert r.blocks[0].translation == "テキスト"
+    assert "untranslated retry failed" in r.warnings
+
+
+def test_untranslated_retry_still_missing_falls_back_to_source(tmp_path):
+    class PartialMissingTwiceTr:
+        def __init__(self):
+            self.calls = 0
+
+        def translate_full(
+            self, page, items, src, tgt, prev_context, warnings=None, glossary=()
+        ):
+            self.calls += 1
+            # Return block 1 on pass 1 and never translate block 2, so the
+            # targeted retry runs once and block 2 still falls back to source.
+            return TranslationResult(
+                translations={1: "Một"} if any(i == 1 for i, _, _ in items) else {},
+                glossary=[],
+            )
+
+    det = FakeDet(
+        [
+            (Box(x=0, y=0, w=120, h=120), "bubble", 0.9),
+            (Box(x=150, y=0, w=120, h=120), "bubble", 0.9),
+            (Box(x=20, y=20, w=80, h=60), "text_bubble", 0.9),
+            (Box(x=170, y=20, w=80, h=60), "text_bubble", 0.9),
+        ]
+    )
+    tr = PartialMissingTwiceTr()
+    p = make_pipeline(tmp_path, detector=det, translator=tr)
+    r = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert tr.calls == 2
+    assert r.blocks[0].translation == "Một"
+    assert r.blocks[1].translation == "テキスト"
+    assert "missing translation for id 2" in r.warnings
+
+
+class RetryMergingTr:
+    def __init__(self):
+        self.calls = 0
+
+    def translate_full(
+        self,
+        page,
+        items,
+        src,
+        tgt,
+        prev_context,
+        warnings=None,
+        glossary=(),
+        address_rules=(),
+        prev_page=None,
+    ):
+        self.calls += 1
+        if self.calls == 1:
+            return TranslationResult(
+                translations={i: text for i, _, text in items},
+                glossary=[{"term": "A", "translation": "A1", "note": ""}],
+                address_rules=[
+                    {
+                        "speaker": "An",
+                        "listener": "Binh",
+                        "scene": "",
+                        "self_form": "anh",
+                        "address_form": "em",
+                        "verified": False,
+                    }
+                ],
+            )
+        return TranslationResult(
+            translations={i: "Bản dịch" for i, _, text in items},
+            glossary=[
+                {"term": "A", "translation": "A2", "note": "dup"},
+                {"term": "B", "translation": "B1", "note": ""},
+            ],
+            address_rules=[
+                {
+                    "speaker": "Binh",
+                    "listener": "An",
+                    "scene": "",
+                    "self_form": "em",
+                    "address_form": "anh",
+                    "verified": False,
+                },
+                {
+                    "speaker": "An",
+                    "listener": "Binh",
+                    "scene": "",
+                    "self_form": "anh",
+                    "address_form": "em",
+                    "verified": True,
+                },
+            ],
+        )
+
+
+def test_untranslated_retry_merges_glossary_and_address_rules(tmp_path):
+    tr = RetryMergingTr()
+    p = make_pipeline(tmp_path, translator=tr)
+    r = p.run(_png(), TranslateOptions(source_lang="ja"))
+    assert r.blocks[0].translation == "Bản dịch"
+    assert [g.term for g in r.glossary] == ["A", "B"]
+    assert r.glossary[0].translation == "A1"
+    by_pair = {(a.speaker, a.listener): a for a in r.address_rules}
+    assert by_pair[("An", "Binh")].verified is True
+    assert by_pair[("An", "Binh")].address_form == "em"
+    assert by_pair[("Binh", "An")].address_form == "anh"
+
+
+def test_translate_crop_offsets_blocks_and_inpaint_size(tmp_path):
+    crop_box = Box(x=50, y=40, w=120, h=100)
+    det = FakeDet(
+        [
+            (Box(x=10, y=10, w=100, h=80), "bubble", 0.9),
+            (Box(x=20, y=20, w=60, h=30), "text_bubble", 0.9),
+        ]
+    )
+    tr = FakeTr()
+    p = make_pipeline(tmp_path, detector=det, translator=tr)
+    r = p.translate_crop(
+        _png((300, 300)),
+        CropTranslateOptions(source_lang="ja", crop_box=crop_box),
+    )
+    assert r.crop_box == crop_box
+    assert det.calls == 1
+    png = base64.b64decode(r.crop_inpainted_png)
+    assert Image.open(io.BytesIO(png)).size == (120, 100)
+    [b] = r.blocks
+    assert b.box == Box(x=70, y=60, w=60, h=30)
+    assert b.render_box == Box(x=72, y=59, w=76, h=62)
+    assert b.translation == "Chữ"
+
+
+def test_translate_crop_empty_detector_falls_back_to_full_crop(tmp_path):
+    crop_box = Box(x=50, y=40, w=120, h=100)
+    det = FakeDet([])
+    p = make_pipeline(tmp_path, detector=det, translator=FakeTr())
+    r = p.translate_crop(
+        _png((300, 300)),
+        CropTranslateOptions(source_lang="ja", crop_box=crop_box),
+    )
+    [b] = r.blocks
+    assert b.box == Box(x=50, y=40, w=120, h=100)
+    assert b.render_box == Box(x=50, y=40, w=120, h=100)
+    assert b.translation == "Chữ"
+
+
+def test_translate_crop_clamps_box_to_page(tmp_path):
+    p = make_pipeline(tmp_path, detector=FakeDet([]), translator=FakeTr())
+    r = p.translate_crop(
+        _png((300, 300)),
+        CropTranslateOptions(
+            source_lang="ja", crop_box=Box(x=250, y=200, w=200, h=200)
+        ),
+    )
+    assert r.crop_box == Box(x=250, y=200, w=50, h=100)
+    png = base64.b64decode(r.crop_inpainted_png)
+    assert Image.open(io.BytesIO(png)).size == (50, 100)
+
+
+def test_translate_crop_measures_style_before_inpaint(tmp_path):
+    events: list[str] = []
+    seen: dict[str, tuple[int, int, int]] = {}
+
+    def style_fn(crop, box, kind, line_count, mask_roi=None, source=""):
+        events.append("style")
+        seen["pixel"] = crop.getpixel((0, 0))
+        return fake_style()
+
+    class RecordingInpainter:
+        def inpaint(self, page, blocks):
+            events.append("inpaint")
+            return Image.new("RGB", page.size, "black")
+
+    p = make_pipeline(
+        tmp_path,
+        detector=FakeDet([]),
+        style_estimator=style_fn,
+        inpainter=RecordingInpainter(),
+    )
+    r = p.translate_crop(
+        _png((300, 300)),
+        CropTranslateOptions(source_lang="ja", crop_box=Box(x=10, y=10, w=120, h=100)),
+    )
+    assert events == ["style", "inpaint"]
+    assert seen["pixel"] == (255, 255, 255)
+    png = base64.b64decode(r.crop_inpainted_png)
+    img = Image.open(io.BytesIO(png))
+    assert img.size == (120, 100)
+    assert img.getpixel((0, 0))[:3] == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "crop_box",
+    [
+        Box(x=400, y=0, w=50, h=50),
+        Box(x=0, y=0, w=3, h=50),
+        Box(x=0, y=0, w=50, h=3),
+    ],
+)
+def test_translate_crop_rejects_out_of_bounds_or_tiny_crop(tmp_path, crop_box):
+    p = make_pipeline(tmp_path)
+    with pytest.raises(UnsupportedImageError):
+        p.translate_crop(
+            _png((300, 300)),
+            CropTranslateOptions(source_lang="ja", crop_box=crop_box),
+        )
+
+
+def test_translate_crop_missing_translation_warns_and_falls_back(tmp_path):
+    p = make_pipeline(tmp_path, detector=FakeDet([]), translator=FakeTr(reply=""))
+    r = p.translate_crop(
+        _png((300, 300)),
+        CropTranslateOptions(source_lang="ja", crop_box=Box(x=0, y=0, w=50, h=50)),
+    )
+    assert r.blocks[0].translation == "テキスト"
+    assert "missing translation for id 1" in r.warnings
+
+
+def test_translate_crop_rejects_missing_provider(tmp_path):
+    p = make_pipeline(
+        tmp_path,
+        detector=FakeDet([]),
+        translator=FakeTr(),
+        llm_base_url="",
+    )
+    with pytest.raises(ProviderNotConfiguredError):
+        p.translate_crop(
+            _png((300, 300)),
+            CropTranslateOptions(source_lang="ja", crop_box=Box(x=0, y=0, w=50, h=50)),
+        )

@@ -1,10 +1,12 @@
 """Run the local server: `python -m mt` (reads settings from env / .env)."""
 
+import json
 import logging
 import threading
 
 import uvicorn
 from PIL import Image
+from pydantic import ValidationError
 
 from .app import create_app
 from .config import Settings
@@ -15,7 +17,7 @@ from .ocr import get_engine
 from .pipeline import OwnedTranslator, Pipeline
 from .schemas import Box, LlmOptions
 from .style import estimate_style
-from .translator import LlmTranslator
+from .translator import HyMt3Translator, LlmTranslator, is_hymt3_model
 
 DETECTOR_THRESHOLD = 0.3
 
@@ -47,6 +49,50 @@ class LazyLama:
         return self._impl.inpaint(page, blocks)
 
 
+def _make_llm_translator(
+    base_url: str,
+    api_key: str,
+    model: str,
+    timeout_s: float,
+    vision: bool,
+) -> LlmTranslator:
+    cls = HyMt3Translator if is_hymt3_model(model) else LlmTranslator
+    return cls(
+        base_url,
+        api_key,
+        model,
+        timeout_s=timeout_s,
+        vision=vision,
+    )
+
+
+def _parse_env_fallbacks(raw: str) -> list[LlmOptions]:
+    if not raw.strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Invalid LLM_FALLBACKS_JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise SystemExit("Invalid LLM_FALLBACKS_JSON: expected a JSON array")
+    if len(data) > 8:
+        raise SystemExit("Invalid LLM_FALLBACKS_JSON: at most 8 fallbacks allowed")
+    options: list[LlmOptions] = []
+    for index, item in enumerate(data):
+        try:
+            options.append(LlmOptions.model_validate(item))
+        except ValidationError as exc:
+            # Omit pydantic's input_value: it can echo an api_key into logs.
+            details = "; ".join(
+                f"{'.'.join(str(part) for part in err['loc']) or 'item'}: {err['msg']}"
+                for err in exc.errors(include_url=False, include_input=False)
+            )
+            raise SystemExit(
+                f"Invalid LLM_FALLBACKS_JSON: item {index}: {details}"
+            ) from exc
+    return options
+
+
 def build_pipeline(s: Settings) -> Pipeline:
     if s.style_engine != "kmeans":
         # YuzuMarker is Task 6 Step 5 (optional, not implemented yet).
@@ -55,12 +101,12 @@ def build_pipeline(s: Settings) -> Pipeline:
     # A .env provider is only usable when it names both a URL and a model; the
     # request provider can still supply one later through the factory.
     fallback = (
-        LlmTranslator(
+        _make_llm_translator(
             s.llm_base_url,
             s.llm_api_key,
             s.llm_model,
-            timeout_s=s.llm_timeout_s,
-            vision=s.llm_vision,
+            s.llm_timeout_s,
+            s.llm_vision,
         )
         if s.llm_base_url.strip() and s.llm_model.strip()
         else None
@@ -70,12 +116,12 @@ def build_pipeline(s: Settings) -> Pipeline:
         # Google replaces only the LLM step: same per-region text in, text out.
         if llm.kind == "google":
             return GoogleTranslator(timeout_s=s.llm_timeout_s)
-        return LlmTranslator(
+        return _make_llm_translator(
             llm.base_url,
             llm.api_key,
             llm.model,
-            timeout_s=s.llm_timeout_s,
-            vision=llm.vision,
+            s.llm_timeout_s,
+            llm.vision,
         )
 
     return Pipeline(
@@ -90,6 +136,9 @@ def build_pipeline(s: Settings) -> Pipeline:
         llm_model=s.llm_model,
         llm_base_url=s.llm_base_url,
         llm_vision=s.llm_vision,
+        llm_api_key=s.llm_api_key,
+        env_fallbacks=_parse_env_fallbacks(s.llm_fallbacks_json),
+        default_strategy=s.llm_strategy,
         perception_config={
             "detector": MODEL_ID,
             "threshold": DETECTOR_THRESHOLD,

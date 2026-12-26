@@ -180,6 +180,25 @@
                     <p>Google Translate nhận chữ đã được OCR để dịch. Server local vẫn cần chạy để nhận diện chữ và xử lý ảnh.</p>
                   </div>
 
+                  <details class="moon-fallbacks" id="fallbackDetails">
+                    <summary class="moon-fallbacks-head">
+                      <span class="moon-fallbacks-title">Nhà cung cấp dự phòng &amp; xoay vòng key</span>
+                      <span class="moon-fallback-count" id="fallbackCount" aria-label="Số nhà cung cấp dự phòng">0</span>
+                    </summary>
+                    <div class="moon-fallbacks-body">
+                      <div class="moon-row">
+                        <label for="providerStrategy">Chiến lược xoay vòng key</label>
+                        <select class="moon-field" id="providerStrategy" name="providerStrategy">
+                          <option value="failover">Dự phòng tuần tự (Failover — đổi khi lỗi / 429)</option>
+                          <option value="round_robin">Xoay vòng lần lượt (Round-robin)</option>
+                        </select>
+                        <p class="moon-hint">Khi nhà cung cấp chính lỗi hoặc hết hạn mức, server tự chuyển sang các nhà cung cấp dự phòng bên dưới. Các key vẫn chỉ lưu trên máy này.</p>
+                      </div>
+                      <ul class="moon-fallback-list" id="fallbackList"></ul>
+                      <button class="moon-text-button moon-add-fallback" id="addFallback" type="button">+ Thêm nhà cung cấp dự phòng</button>
+                    </div>
+                  </details>
+
                   <div class="moon-save-footer">
                     <div class="moon-privacy">
                       <svg width="15" height="18" viewBox="0 0 24 24" fill="none" stroke="#c9b5db" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

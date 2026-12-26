@@ -1,4 +1,5 @@
 import asyncio
+import json
 import socket
 import struct
 import threading
@@ -11,8 +12,12 @@ from fastapi.testclient import TestClient
 
 from mt.app import create_app
 from mt.config import Settings
-from mt.pipeline import ImageTooLargeError, UnsupportedImageError
-from mt.schemas import TranslateResponse
+from mt.pipeline import (
+    ImageTooLargeError,
+    ProviderNotConfiguredError,
+    UnsupportedImageError,
+)
+from mt.schemas import Box, CropTranslateResponse, TranslateResponse
 from mt.translator import TranslationError
 from tests.test_pipeline import ClosableTr, FakeTr, _png, make_pipeline
 
@@ -31,6 +36,7 @@ class FakePipeline:
     def __init__(self, exc=None):
         self.exc = exc
         self.opts = None
+        self.crop_opts = None
 
     def run(self, image_bytes, opts):
         self.opts = opts
@@ -45,10 +51,34 @@ class FakePipeline:
             warnings=[],
         )
 
+    def translate_crop(self, image_bytes, opts):
+        self.crop_opts = opts
+        if self.exc:
+            raise self.exc
+        return CropTranslateResponse(
+            crop_box=opts.crop_box,
+            crop_inpainted_png="",
+            resolved_source_lang="ja",
+            blocks=[],
+            warnings=[],
+        )
+
 
 def _post(c, image=b"img", options='{"source_lang":"ja"}', headers=None):
     return c.post(
         "/translate",
+        files={"image": ("a.png", image)},
+        data={"options": options},
+        headers=headers,
+    )
+
+
+_CROP_OPTIONS = '{"source_lang":"ja","crop_box":{"x":1,"y":2,"w":10,"h":10}}'
+
+
+def _post_crop(c, image=b"img", options=_CROP_OPTIONS, headers=None):
+    return c.post(
+        "/translate-crop",
         files={"image": ("a.png", image)},
         data={"options": options},
         headers=headers,
@@ -332,3 +362,119 @@ def test_a_client_that_waits_still_gets_its_answer():
     finally:
         srv.should_exit = True
         thread.join(timeout=5)
+
+
+def test_translate_crop_ok_with_fake_pipeline():
+    p = FakePipeline()
+    r = _post_crop(make_client(p))
+    assert r.status_code == 200
+    assert r.json()["crop_box"] == {"x": 1, "y": 2, "w": 10, "h": 10}
+    assert p.crop_opts is not None
+    assert p.crop_opts.crop_box == Box(x=1, y=2, w=10, h=10)
+
+
+def test_translate_crop_accepts_schema_options():
+    p = FakePipeline()
+    options = {
+        "source_lang": "ja",
+        "crop_box": {"x": 5, "y": 6, "w": 40, "h": 50},
+        "address_rules": [
+            {
+                "speaker": "An",
+                "listener": "Binh",
+                "self_form": "anh",
+                "address_form": "em",
+            }
+        ],
+        "llm_fallbacks": [
+            {"base_url": "http://backup:8080/v1", "model": "backup-model"}
+        ],
+        "llm_strategy": "round_robin",
+    }
+    r = _post_crop(make_client(p), options=json.dumps(options))
+    assert r.status_code == 200
+    opts = p.crop_opts
+    assert opts is not None
+    assert opts.crop_box == Box(x=5, y=6, w=40, h=50)
+    assert opts.address_rules[0].speaker == "An"
+    assert opts.llm_fallbacks[0].base_url == "http://backup:8080/v1"
+    assert opts.llm_strategy == "round_robin"
+
+
+def test_translate_crop_enforces_local_caller():
+    c = make_client(FakePipeline())
+    evil = _post_crop(c, headers={"Origin": "https://evil.example"})
+    assert evil.status_code == 403
+    ext = _post_crop(c, headers={"Origin": "chrome-extension://abcdefghijklmnop"})
+    assert ext.status_code == 200
+    assert _post_crop(c).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        '{"source_lang":"ja"}',
+        '{"source_lang":"ja","crop_box":{"x":0,"y":0,"w":0,"h":10}}',
+        '{"source_lang":"ja","crop_box":{"x":0,"y":0,"w":10,"h":-5}}',
+        "{broken",
+    ],
+)
+def test_translate_crop_bad_options_422(options):
+    p = FakePipeline()
+    r = _post_crop(make_client(p), options=options)
+    assert r.status_code == 422
+    assert p.crop_opts is None
+
+
+def test_translate_crop_upload_cap_413_without_running_pipeline():
+    p = FakePipeline()
+    r = _post_crop(make_client(p, max_image_bytes=4), image=b"0123456789")
+    assert r.status_code == 413
+    assert p.crop_opts is None
+
+
+@pytest.mark.parametrize(
+    ("exc", "status"),
+    [
+        (UnsupportedImageError("crop box out of bounds or too small"), 400),
+        (ImageTooLargeError("too many pixels"), 413),
+        (ProviderNotConfiguredError("translation provider not configured"), 503),
+        (TranslationError("LLM HTTP 429: quota"), 502),
+    ],
+)
+def test_translate_crop_maps_pipeline_errors(exc, status):
+    p = FakePipeline(exc)
+    r = _post_crop(make_client(p))
+    assert r.status_code == status
+    if status == 502:
+        assert "429" in r.text
+
+
+def test_translate_crop_missing_pipeline_503():
+    r = _post_crop(make_client(None))
+    assert r.status_code == 503
+
+
+def test_translate_crop_prefers_async_pipeline_path():
+    class AsyncCropPipeline:
+        def __init__(self):
+            self.calls = 0
+
+        def translate_crop(self, image_bytes, opts):  # pragma: no cover
+            raise AssertionError("the async path should have been preferred")
+
+        async def translate_crop_async(self, image_bytes, opts):
+            self.calls += 1
+            await asyncio.sleep(0)
+            return CropTranslateResponse(
+                crop_box=opts.crop_box,
+                crop_inpainted_png="",
+                resolved_source_lang="ja",
+                blocks=[],
+                warnings=[],
+            )
+
+    p = AsyncCropPipeline()
+    r = _post_crop(make_client(p))
+    assert r.status_code == 200
+    assert p.calls == 1

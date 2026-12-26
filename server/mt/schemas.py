@@ -48,6 +48,18 @@ class GlossaryEntry(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+class AddressEntry(BaseModel):
+    speaker: str = Field(max_length=80)
+    listener: str = Field(max_length=80)
+    scene: str = Field(default="", max_length=80)
+    self_form: str = Field(default="", max_length=40)
+    address_form: str = Field(default="", max_length=40)
+    verified: bool = False
+
+
+LlmStrategy = Literal["failover", "round_robin"]
+
+
 class LlmOptions(BaseModel):
     """Per-request provider; replaces the .env LLM settings when present."""
 
@@ -94,12 +106,15 @@ class TranslateOptions(BaseModel):
     target_lang: Literal["vi"] = "vi"
     prev_context: list[str] = Field(default_factory=list, max_length=20)
     glossary: list[GlossaryEntry] = Field(default_factory=list)
+    address_rules: list[AddressEntry] = Field(default_factory=list)
     llm: LlmOptions | None = None
+    llm_fallbacks: list[LlmOptions] = Field(default_factory=list, max_length=8)
+    llm_strategy: LlmStrategy = "failover"
 
-    @field_validator("glossary", mode="before")
+    @field_validator("glossary", "address_rules", mode="before")
     @classmethod
-    def _cap_glossary(cls, v: Any) -> Any:
-        # A prior page's glossary is fed forward whole; the newest entries are the
+    def _cap_chapter_memory(cls, v: Any) -> Any:
+        # Prior-page memory is fed forward whole; the newest entries are the
         # ones still relevant, so cap at the same 30 the prompt builder uses.
         if isinstance(v, list) and len(v) > 30:
             return v[-30:]
@@ -114,3 +129,25 @@ class TranslateResponse(BaseModel):
     blocks: list[Block]
     warnings: list[str]
     glossary: list[GlossaryEntry] = Field(default_factory=list)
+    address_rules: list[AddressEntry] = Field(default_factory=list)
+
+
+class CropTranslateOptions(TranslateOptions):
+    crop_box: Box
+
+    @field_validator("crop_box")
+    @classmethod
+    def _require_positive_crop(cls, v: Box) -> Box:
+        if v.w <= 0 or v.h <= 0:
+            raise ValueError("crop_box dimensions must be positive")
+        return v
+
+
+class CropTranslateResponse(BaseModel):
+    crop_box: Box
+    crop_inpainted_png: str
+    blocks: list[Block]
+    resolved_source_lang: Literal["ja", "ko", "zh", "en", "pt", "es", "id", "fr"]
+    warnings: list[str]
+    glossary: list[GlossaryEntry] = Field(default_factory=list)
+    address_rules: list[AddressEntry] = Field(default_factory=list)

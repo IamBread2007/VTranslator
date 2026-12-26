@@ -1,6 +1,6 @@
 import { HUD_FONT_BOLD, HUD_FONT_FAMILY, HUD_FONT_REGULAR, registerFace } from "./fonts";
 import { ensureLayoutWasm, fitText, type Measure } from "./layout";
-import type { Block } from "./types";
+import type { Block, Box } from "./types";
 
 export const FONT_FILES: Record<Block["style"]["font"], string> = {
   dialogue: "PatrickHand-Regular.woff2",
@@ -125,6 +125,61 @@ export async function renderViaSw(
   })) as RenderReply | { error: string };
   if ("error" in reply) throw new Error(reply.error);
   return { blob: pngBlob(reply.b64), overflows: reply.overflows };
+}
+
+/**
+ * Paste a freshly translated crop back into the stored full-page inpainted
+ * bitmap, producing a new full-page PNG without asking the server for it.
+ */
+export async function patchInpaintedCrop(
+  baseInpainted: Blob,
+  cropBox: Box,
+  cropInpainted: Blob,
+): Promise<Blob> {
+  const base = await createImageBitmap(baseInpainted);
+  let crop: ImageBitmap | null = null;
+  try {
+    crop = await createImageBitmap(cropInpainted);
+    const canvas = new OffscreenCanvas(base.width, base.height);
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(base, 0, 0);
+    ctx.drawImage(crop, cropBox.x, cropBox.y, cropBox.w, cropBox.h);
+    return await canvas.convertToBlob({ type: "image/png" });
+  } finally {
+    crop?.close();
+    base.close();
+  }
+}
+
+export interface PatchRenderReply {
+  b64: string;
+  inpaintedB64: string;
+  overflows: [number, number][];
+}
+
+/**
+ * Composite a cropped re-translation in the worker and receive the new full
+ * page image plus the updated inpainted base for subsequent local edits.
+ */
+export async function patchRenderViaSw(
+  inpaintedB64: string,
+  cropBox: Box,
+  cropInpaintedB64: string,
+  blocks: readonly Block[],
+): Promise<{ blob: Blob; inpaintedBlob: Blob; overflows: [number, number][] }> {
+  const reply = (await chrome.runtime.sendMessage({
+    type: "patch-render",
+    inpaintedB64,
+    cropBox,
+    cropInpaintedB64,
+    blocks,
+  })) as PatchRenderReply | { error: string };
+  if ("error" in reply) throw new Error(reply.error);
+  return {
+    blob: pngBlob(reply.b64),
+    inpaintedBlob: pngBlob(reply.inpaintedB64),
+    overflows: reply.overflows,
+  };
 }
 
 function rotationScale(w: number, h: number, limitW: number, limitH: number, angle: number, ellipse: boolean): number {

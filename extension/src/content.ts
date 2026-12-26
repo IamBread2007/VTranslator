@@ -5,7 +5,8 @@ import {
   resolveImageUrl,
   TranslateQueue,
 } from "./discover";
-import { blobToB64, pngBlob, renderViaSw } from "./render";
+import { blobToB64, patchRenderViaSw, pngBlob, renderViaSw } from "./render";
+import { CropSelector, clientRectToPageBox, mergeCropBlocks } from "./cropselect";
 import { isCountableCandidate, scan } from "./discovery";
 import {
   applyStored as applyStoredPage,
@@ -50,9 +51,18 @@ import { editPageKey, restoreEdits, saveEdit } from "./edits";
 import { Batch, BatchOutcomes, newBatchId } from "./batch";
 import { trackCoverage } from "./discovery";
 import { DEFAULTS } from "./settings";
-import type { Block, TranslateResponse } from "./types";
+import type {
+  AddressEntry,
+  Block,
+  CropTranslateResponse,
+  GlossaryEntry,
+  ImageBytes,
+  TranslateResponse,
+} from "./types";
 
 const MAX_CONTEXT = 20;
+/** Cap on rolling glossary/address rules carried across a chapter's requests. */
+const MAX_CHAPTER_RULES = 30;
 // How far past the viewport a page still counts as "on screen" for the default
 // discovery pass. Only meaningful on `auto` sites — feeds and forums, where a
 // wider window would swallow every image ever posted in the channel.
@@ -61,6 +71,89 @@ const VIEWPORT_PAD_PX = 1500;
 const queue = new TranslateQueue();
 const store = new TranslationStore();
 const translations: string[] = []; // rolling context, completed pages only
+// Translation memory shared across the pages of one chapter. The server returns
+// glossary/address updates with each response, and every later request feeds
+// them back so names and pronouns stay consistent.
+let chapterGlossary: GlossaryEntry[] = [];
+let chapterAddressRules: AddressEntry[] = [];
+let contextScope = "";
+
+/**
+ * Reset the rolling chapter context when navigation enters another chapter.
+ *
+ * MangaDex's SPA rewrites the URL without a reload, so no other hook would
+ * clear the previous chapter's lines, glossary, or address rules before the
+ * next request carries them along.
+ */
+function syncContextScope(): void {
+  const scope = chapterScope(location.hostname, location.href);
+  if (scope === contextScope) return;
+  translations.length = 0;
+  chapterGlossary = [];
+  chapterAddressRules = [];
+  contextScope = scope;
+}
+
+function glossaryKey(entry: GlossaryEntry): string {
+  return entry.term.trim().toLowerCase();
+}
+
+function mergeGlossary(
+  current: GlossaryEntry[],
+  incoming: readonly GlossaryEntry[] | undefined,
+): GlossaryEntry[] {
+  if (!incoming || incoming.length === 0) return current;
+  const byTerm = new Map<string, GlossaryEntry>();
+  for (const entry of current) {
+    const key = glossaryKey(entry);
+    if (key) byTerm.set(key, entry);
+  }
+  for (const entry of incoming) {
+    const key = glossaryKey(entry);
+    if (!key) continue;
+    // Re-insert so the newest definition sits at the tail: the cap below drops
+    // the oldest entries first.
+    byTerm.delete(key);
+    byTerm.set(key, entry);
+  }
+  return [...byTerm.values()].slice(-MAX_CHAPTER_RULES);
+}
+
+function addressRuleKey(entry: AddressEntry): string {
+  return `${entry.speaker.trim()}|${entry.listener.trim()}|${entry.scene.trim()}`.toLowerCase();
+}
+
+function mergeAddressRules(
+  current: AddressEntry[],
+  incoming: readonly AddressEntry[] | undefined,
+): AddressEntry[] {
+  if (!incoming || incoming.length === 0) return current;
+  const next = current.map((entry) => ({ ...entry }));
+  for (const rule of incoming) {
+    const key = addressRuleKey(rule);
+    const index = next.findIndex((entry) => addressRuleKey(entry) === key);
+    if (index < 0) {
+      next.push({ ...rule });
+      continue;
+    }
+    const previous = next[index];
+    // A confirmed pairing beats a model guess, so a later unverified reply must
+    // not overwrite it; otherwise the newest definition wins.
+    if (previous.verified && !rule.verified) continue;
+    next.splice(index, 1);
+    next.push({ ...rule });
+  }
+  return next.slice(-MAX_CHAPTER_RULES);
+}
+
+/** Fold the glossary and address rules returned by a response into this chapter. */
+function absorbChapterContext(resp: {
+  glossary?: GlossaryEntry[];
+  address_rules?: AddressEntry[];
+}): void {
+  chapterGlossary = mergeGlossary(chapterGlossary, resp.glossary);
+  chapterAddressRules = mergeAddressRules(chapterAddressRules, resp.address_rules);
+}
 
 /**
  * Reader layout of the current site. `auto` until the stored setting arrives;
@@ -292,15 +385,22 @@ async function fetchPageDoc(path: string): Promise<Document | null> {
 
 /** Translate, render and store one page image that has no element to paint. */
 async function prefetchImage(url: string): Promise<boolean> {
+  syncContextScope();
+  const scope = contextScope;
   try {
     const resp = (await chrome.runtime.sendMessage({
       type: "translate",
       url,
       pageUrl: location.href,
       prevContext: translations.slice(-MAX_CONTEXT),
+      glossary: chapterGlossary,
+      addressRules: chapterAddressRules,
       batchId: prefetchRunId,
     })) as TranslateResponse | { error: string };
-    if ("error" in resp || resp.blocks.length === 0) return false;
+    if (chapterScope(location.hostname, location.href) !== scope) return false;
+    if ("error" in resp) return false;
+    absorbChapterContext(resp);
+    if (resp.blocks.length === 0) return false;
     const inpainted = pngBlob(resp.inpainted_png);
     const { blob } = await renderViaSw(resp.inpainted_png, resp.blocks);
     // The store, not an element, owns the result: the reader mounts this page
@@ -648,20 +748,54 @@ document.addEventListener("keyup", (e) => {
 
 const edits = new EditLayer();
 let editMode = false;
+let cropInFlight = false;
+
+/**
+ * Find the translated page element under a viewport point for a crop drag.
+ *
+ * While the in-place editor is open, drags belong to the editor panel rather
+ * than selecting a missed region behind it.
+ */
+function cropTargetAt(x: number, y: number): Element | null {
+  if (edits.isOpen || cropInFlight) return null;
+  const stack =
+    typeof document.elementsFromPoint === "function"
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+  for (const node of stack) {
+    if (!(node instanceof Element) || isOurs(node)) continue;
+    const target = node.closest(`[${STATE}="done"]`);
+    if (target) return target;
+  }
+  return null;
+}
+
+const cropSelector = new CropSelector({
+  findTarget: (x, y) => cropTargetAt(x, y),
+  onSelect: (target, rect) => {
+    void recoverMissedCrop(target, rect);
+  },
+});
 
 /** The pill while edit mode is on: shown on entry, and after each rendered edit while no batch is live. */
-const EDIT_MODE_VIEW: HudView = { kind: "done", tone: "ok", text: "Chế độ sửa — bấm vào vùng thoại để sửa chữ" };
+const EDIT_MODE_VIEW: HudView = {
+  kind: "done",
+  tone: "ok",
+  text: "Chế độ sửa — bấm vào thoại để sửa chữ, hoặc kéo khoanh vùng bị sót để dịch bù",
+};
 
 function setEditMode(on: boolean): void {
   editMode = on;
   hud.setEdit(on, setEditMode);
-  if (!on) edits.close();
   if (on) {
+    cropSelector.enable();
     // Persistent, not flashed: edit mode is unusable without the Sửa toggle and
     // the close button, and a flash hid the whole pill after the done TTL.
     hud.persist(EDIT_MODE_VIEW);
     return;
   }
+  cropSelector.disable();
+  edits.close();
   // No "đã tắt" toast: stale text kept only to hold the pill open. Re-project the
   // real page state instead, which also covers leaving edit mode through the X.
   syncHud();
@@ -754,6 +888,144 @@ async function bitmapSize(blob: Blob | undefined): Promise<Size | null> {
   }
 }
 
+/**
+ * Restore the edit-mode pill after a crop or edit once no failure owns it.
+ *
+ * A rendered edit/crop ends any earlier failure message, which is persisted.
+ * Only while edit mode is still on: leaving it during the render re-projected
+ * the page. A live batch speaks through its own projection, so its tally and
+ * Stop stay on screen instead of the edit-mode sentence.
+ */
+function restoreEditHud(): void {
+  if (!editMode) return;
+  if (batch || batchStopReason) syncBatchHud();
+  else hud.persist(EDIT_MODE_VIEW);
+}
+
+function restoreHudAfterCrop(): void {
+  if (editMode) restoreEditHud();
+  else syncHud();
+}
+
+/**
+ * Re-translate a missed dialogue region the user dragged over a translated page.
+ *
+ * The server only receives the cropped rectangle, then the worker composites
+ * its new inpainted crop into the stored full-page base and re-renders with the
+ * merged blocks. Nothing is persisted to the edit store: only text edits are.
+ */
+async function recoverMissedCrop(target: Element, dragRect: AnchorBox): Promise<void> {
+  if (cropInFlight) return;
+  const applied = target.getAttribute(APPLIED_BLOB);
+  const hit = applied ? store.find(applied) : undefined;
+  const entry = hit ? store.getEntry(hit.url) : undefined;
+  if (!hit || !entry || !entry.inpaintedBlob || !entry.blocks) {
+    hud.persist({
+      kind: "done",
+      tone: "warn",
+      text: "Trang này không còn dữ liệu chỉnh sửa — hãy dịch lại trang rồi khoanh vùng bị sót",
+    });
+    return;
+  }
+  const url = hit.url;
+  const baseInpainted = entry.inpaintedBlob;
+  const baseBlocks = entry.blocks;
+  // Capture the view rect before any await: the page can scroll while the
+  // stored bitmap decodes, and dragRect was recorded in viewport pixels.
+  const view = boxOf(target.getBoundingClientRect());
+  const known = pageSizeOf(target);
+  cropInFlight = true;
+  try {
+    const page = known ?? (await bitmapSize(baseInpainted));
+    if (!page || !target.isConnected) return;
+    const cropBox = clientRectToPageBox(view, page, dragRect);
+    if (!cropBox) return;
+
+    syncContextScope();
+    const scope = contextScope;
+    const sourceUrl = entry.sourceUrl || url;
+    let imageData: ImageBytes | undefined;
+    if (needsPageBytes(sourceUrl)) {
+      try {
+        imageData = await readPageImage(sourceUrl, null);
+      } catch (directErr) {
+        if (!(target instanceof HTMLImageElement)) throw directErr;
+        // A reader may revoke the original blob URL after decoding; its pixels
+        // can still be rasterized from the element while the original is briefly
+        // shown, with the translation restored in `finally` either way.
+        showOriginal(target);
+        try {
+          imageData = await readPageImage(sourceUrl, target);
+        } finally {
+          showTranslated(target);
+        }
+      }
+    }
+    if (!target.isConnected) return;
+
+    hud.persist({ kind: "running", tone: "neutral", text: "Đang dịch vùng đã khoanh…" });
+    const resp = (await chrome.runtime.sendMessage({
+      type: "translate-crop",
+      url: sourceUrl,
+      pageUrl: location.href,
+      cropBox,
+      prevContext: translations.slice(-MAX_CONTEXT),
+      glossary: chapterGlossary,
+      addressRules: chapterAddressRules,
+      batchId: newBatchId(),
+      ...(imageData ? { imageData } : {}),
+    })) as CropTranslateResponse | { error: string };
+
+    if (chapterScope(location.hostname, location.href) !== scope || !target.isConnected) {
+      restoreHudAfterCrop();
+      return;
+    }
+    if ("error" in resp) throw new Error(resp.error);
+    if (resp.blocks.length === 0) {
+      restoreHudAfterCrop();
+      hud.flash(
+        { kind: "done", tone: "warn", text: "Không tìm thấy chữ trong vùng đã khoanh" },
+        TTL_MS.empty,
+      );
+      return;
+    }
+
+    absorbChapterContext(resp);
+    const mergedBlocks = mergeCropBlocks(baseBlocks, resp.blocks);
+    const patched = await patchRenderViaSw(
+      await blobToB64(baseInpainted),
+      resp.crop_box,
+      resp.crop_inpainted_png,
+      mergedBlocks,
+    );
+    warnOverflows(patched.overflows);
+    if (chapterScope(location.hostname, location.href) !== scope || !target.isConnected) {
+      restoreHudAfterCrop();
+      return;
+    }
+    const objectUrl = URL.createObjectURL(patched.blob);
+    swapIn(target, url, objectUrl);
+    if (target instanceof HTMLImageElement) target.setAttribute("src", objectUrl);
+    store.set(
+      url,
+      objectUrl,
+      { inpaintedBlob: patched.inpaintedBlob, blocks: mergedBlocks },
+      entry.stableKey,
+    );
+    for (const block of resp.blocks) translations.push(block.translation);
+    while (translations.length > MAX_CONTEXT) translations.shift();
+    restoreHudAfterCrop();
+  } catch (err) {
+    hud.persist({
+      kind: "done",
+      tone: "error",
+      text: `Không dịch được vùng đã khoanh: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  } finally {
+    cropInFlight = false;
+  }
+}
+
 function openEditor(
   url: string,
   target: Element,
@@ -819,14 +1091,8 @@ async function applyEdit(
   // blocks so a later edit starts from this text. The page stays under the key
   // it was stored and restored under, not one recomputed from the clicked node.
   store.set(url, objectUrl, { inpaintedBlob: entry.inpaintedBlob, blocks }, entry.stableKey);
-  // A rendered edit ends any earlier failure message, which is persisted. Only
-  // while edit mode is still on: leaving it during the render re-projected the
-  // page. A live batch speaks through its own projection, so its tally and Stop
-  // stay on screen instead of the edit-mode sentence.
-  if (editMode) {
-    if (batch || batchStopReason) syncBatchHud();
-    else hud.persist(EDIT_MODE_VIEW);
-  }
+  // A rendered edit ends any earlier failure message, which is persisted.
+  restoreEditHud();
   // Only after a successful render: a failed render must not persist text the
   // reader never saw. Fire-and-forget, so a storage failure never undoes the
   // visible edit.
@@ -852,6 +1118,7 @@ function ensureSolo(): void {
 }
 
 function enqueue(el: Element, opts: { priority?: boolean } = {}): void {
+  syncContextScope();
   // Runs before anything else so a stale batch never admits a page from the new
   // chapter. Retired silently: the old chapter's tally would describe pages the user
   // is no longer reading.
@@ -1036,6 +1303,8 @@ async function pump(): Promise<void> {
 async function translateOne(el: Element, batchId: string): Promise<PageOutcome> {
   const url = resolveImageUrl(el);
   if (!url) throw new Error("no image URL");
+  syncContextScope();
+  const scopeAtDispatch = contextScope;
   // prevContext is read NOW, immediately before dispatch, so page N+1 always
   // carries page N's lines when both sit in the same queue.
   const prevContext = translations.slice(-MAX_CONTEXT);
@@ -1055,6 +1324,8 @@ async function translateOne(el: Element, batchId: string): Promise<PageOutcome> 
     url,
     pageUrl: location.href,
     prevContext,
+    glossary: chapterGlossary,
+    addressRules: chapterAddressRules,
     // Carried so the worker's Stop gate can target this exact run; without it
     // the worker cannot tell this request apart from another tab's batch.
     batchId,
@@ -1069,6 +1340,9 @@ async function translateOne(el: Element, batchId: string): Promise<PageOutcome> 
   // when the batch id is still current: page navigation does not always pass
   // through enqueue().
   if (batch && chapterScope(location.hostname, location.href) !== batchUrl) throw new StaleBatch();
+  // A solo request has no batch to catch a chapter change, and must not paint
+  // or feed the new chapter's context with the old chapter's reply.
+  if (chapterScope(location.hostname, location.href) !== scopeAtDispatch) throw new StaleBatch();
   if (!el.isConnected) throw new StaleBatch();
   if (batchId !== activeBatchId && batchId !== soloRunId) throw new StaleBatch();
   if ("error" in resp) throw new Error(resp.error);
@@ -1076,6 +1350,7 @@ async function translateOne(el: Element, batchId: string): Promise<PageOutcome> 
   // flight; painting the old result would overwrite the new art.
   if (resolveImageUrl(el) !== url) throw new StaleBatch();
 
+  absorbChapterContext(resp);
   const outcome = pageOutcome(resp.blocks.length);
   // 0 blocks means the server found nothing to draw. Swapping the untouched
   // page back in, storing it, or feeding it to prevContext would all present a

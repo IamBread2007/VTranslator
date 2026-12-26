@@ -534,6 +534,180 @@ describe("provider form", () => {
   });
 });
 
+function fallbackField<T extends HTMLElement>(index: number, field: string): T {
+  const entry = el<HTMLUListElement>("fallbackList").children[index];
+  expect(entry, `fallback entry ${index} must exist`).toBeTruthy();
+  const control = entry.querySelector<T>(`[data-fallback-field="${field}"]`);
+  expect(control, `fallback entry ${index} field ${field} must exist`).toBeTruthy();
+  return control!;
+}
+
+function fallbackEntries(): HTMLLIElement[] {
+  return Array.from(el<HTMLUListElement>("fallbackList").children) as HTMLLIElement[];
+}
+
+describe("fallback providers form", () => {
+  it("adds, validates, saves, and reloads fallbacks and strategy", async () => {
+    loadPage();
+    await boot();
+    await flush();
+
+    expect(el("fallbackDetails").textContent).toContain(
+      "Nhà cung cấp dự phòng & xoay vòng key",
+    );
+    type(el<HTMLInputElement>("providerBaseUrl"), "http://127.0.0.1:8080/v1");
+    type(el<HTMLInputElement>("providerModel"), "primary-model");
+    expect(el("fallbackCount").textContent).toBe("0");
+
+    el<HTMLButtonElement>("addFallback").click();
+    expect(fallbackEntries()).toHaveLength(1);
+    expect(el("fallbackCount").textContent).toBe("1");
+
+    // A blank OpenAI fallback is rejected with inline errors, not saved.
+    submit(el<HTMLFormElement>("providerForm"));
+    await flush();
+    expect(stub.localSet).not.toHaveBeenCalled();
+    expect(el<HTMLDetailsElement>("fallbackDetails").open).toBe(true);
+    const urlError = el<HTMLParagraphElement>("fallback-1-baseUrlError");
+    const modelError = el<HTMLParagraphElement>("fallback-1-modelError");
+    expect(urlError.hidden).toBe(false);
+    expect(urlError.textContent).not.toBe("");
+    expect(modelError.hidden).toBe(false);
+    expect(modelError.textContent).not.toBe("");
+    expect(fallbackField<HTMLInputElement>(0, "baseUrl").getAttribute("aria-invalid")).toBe("true");
+    expect(fallbackField<HTMLInputElement>(0, "model").getAttribute("aria-invalid")).toBe("true");
+
+    const url = fallbackField<HTMLInputElement>(0, "baseUrl");
+    const model = fallbackField<HTMLInputElement>(0, "model");
+    const key = fallbackField<HTMLInputElement>(0, "apiKey");
+    const vision = fallbackField<HTMLInputElement>(0, "vision");
+    type(url, "http://127.0.0.1:9000/v1/");
+    type(key, "fb-key");
+    type(model, "fb-model");
+    vision.checked = false;
+    vision.dispatchEvent(new Event("input", { bubbles: true }));
+
+    // A second, Google fallback needs no URL or model and hides vision.
+    el<HTMLButtonElement>("addFallback").click();
+    const kind2 = fallbackField<HTMLSelectElement>(1, "kind");
+    kind2.value = "google";
+    kind2.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(
+      fallbackEntries()[1]
+        .querySelector<HTMLElement>(".moon-fallback-vision")!
+        .hidden,
+    ).toBe(true);
+
+    const strategy = el<HTMLSelectElement>("providerStrategy");
+    strategy.value = "round_robin";
+    strategy.dispatchEvent(new Event("change", { bubbles: true }));
+
+    submit(el<HTMLFormElement>("providerForm"));
+    await flush();
+    await flush();
+
+    expect(stub.local.fallbackProviders).toEqual([
+      {
+        kind: "openai",
+        baseUrl: "http://127.0.0.1:9000/v1",
+        apiKey: "fb-key",
+        model: "fb-model",
+        vision: false,
+      },
+      {
+        kind: "google",
+        baseUrl: "",
+        apiKey: "",
+        model: "",
+        vision: true,
+      },
+    ]);
+    expect(stub.local.providerStrategy).toBe("round_robin");
+    // Fallback profiles and keys stay out of sync storage.
+    expect(JSON.stringify(stub.sync)).not.toContain("fb-key");
+
+    // Reload: the second page instance restores entries and strategy.
+    loadPage();
+    await boot();
+    await flush();
+    expect(el<HTMLDetailsElement>("fallbackDetails").open).toBe(true);
+    expect(el("fallbackCount").textContent).toBe("2");
+    expect(el<HTMLSelectElement>("providerStrategy").value).toBe("round_robin");
+    expect(fallbackField<HTMLInputElement>(0, "baseUrl").value).toBe(
+      "http://127.0.0.1:9000/v1",
+    );
+    expect(fallbackField<HTMLInputElement>(0, "model").value).toBe("fb-model");
+    expect(fallbackField<HTMLInputElement>(0, "apiKey").value).toBe("fb-key");
+    expect(fallbackField<HTMLInputElement>(0, "vision").checked).toBe(false);
+    expect(fallbackField<HTMLSelectElement>(1, "kind").value).toBe("google");
+  });
+
+  it("removes fallbacks, renumbers them, and caps the list at 8", async () => {
+    loadPage();
+    await boot();
+    await flush();
+
+    const add = el<HTMLButtonElement>("addFallback");
+    for (let i = 0; i < 10; i += 1) add.click();
+    expect(fallbackEntries()).toHaveLength(8);
+    expect(add.disabled).toBe(true);
+    expect(el("fallbackCount").textContent).toBe("8");
+    expect(fallbackEntries()[7].querySelector(".moon-fallback-entry-title")?.textContent).toBe(
+      "Dự phòng 8",
+    );
+
+    type(fallbackField<HTMLInputElement>(1, "baseUrl"), "http://127.0.0.1:7000/v1");
+    type(fallbackField<HTMLInputElement>(1, "model"), "kept");
+
+    fallbackEntries()[0]
+      .querySelector<HTMLButtonElement>('[data-fallback-action="remove"]')!
+      .click();
+
+    expect(fallbackEntries()).toHaveLength(7);
+    expect(add.disabled).toBe(false);
+    expect(el("fallbackCount").textContent).toBe("7");
+    expect(fallbackEntries()[0].querySelector(".moon-fallback-entry-title")?.textContent).toBe(
+      "Dự phòng 1",
+    );
+    // The surviving entry keeps its own values after renumbering.
+    expect(fallbackField<HTMLInputElement>(0, "baseUrl").value).toBe(
+      "http://127.0.0.1:7000/v1",
+    );
+  });
+
+  it("masks primary and fallback keys when switching sections", async () => {
+    loadPage();
+    await boot();
+    await flush();
+
+    const primaryKey = el<HTMLInputElement>("providerApiKey");
+    type(primaryKey, "primary-secret");
+    el<HTMLButtonElement>("toggleApiKey").click();
+    expect(primaryKey.type).toBe("text");
+
+    el<HTMLButtonElement>("addFallback").click();
+    const fallbackKey = fallbackField<HTMLInputElement>(0, "apiKey");
+    type(fallbackKey, "fallback-secret");
+    const eye = fallbackEntries()[0].querySelector<HTMLButtonElement>(
+      '[data-fallback-action="toggle-key"]',
+    )!;
+    eye.click();
+    expect(fallbackKey.type).toBe("text");
+    expect(eye.getAttribute("aria-pressed")).toBe("true");
+
+    sectionButton("preferences").click();
+    expect(primaryKey.type).toBe("password");
+    expect(el("toggleApiKey").getAttribute("aria-pressed")).toBe("false");
+    expect(fallbackKey.type).toBe("password");
+    expect(eye.getAttribute("aria-pressed")).toBe("false");
+    expect(fallbackKey.value).toBe("fallback-secret");
+
+    sectionButton("connections").click();
+    expect(primaryKey.value).toBe("primary-secret");
+    expect(fallbackKey.value).toBe("fallback-secret");
+  });
+});
+
 function sectionButton(section: string): HTMLButtonElement {
   const button = document.querySelector<HTMLButtonElement>(
     `.moon-nav[data-section="${section}"]`,

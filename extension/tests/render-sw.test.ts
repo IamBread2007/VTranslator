@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { blobToB64, pngBlob, renderViaSw } from "../src/render";
+import {
+  blobToB64,
+  patchInpaintedCrop,
+  patchRenderViaSw,
+  pngBlob,
+  renderViaSw,
+} from "../src/render";
 import type { Block } from "../src/types";
 
 // The content-side half of the render relay. The worker's canvas/wasm path is
@@ -102,5 +108,118 @@ describe("renderViaSw", () => {
       [3, 10],
       [9, 18],
     ]);
+  });
+});
+
+describe("patchInpaintedCrop", () => {
+  it("pastes the crop at cropBox over the base and closes both bitmaps", async () => {
+    const baseBlob = new Blob(["base"]);
+    const cropBlob = new Blob(["crop"]);
+    const outBlob = new Blob(["patched"], { type: "image/png" });
+    const closed: string[] = [];
+    const base = { name: "base", width: 400, height: 600, close: vi.fn(() => closed.push("base")) };
+    const crop = { name: "crop", width: 50, height: 60, close: vi.fn(() => closed.push("crop")) };
+    const createImageBitmap = vi.fn(async (blob: Blob) => (blob === baseBlob ? base : crop));
+    const draws: unknown[][] = [];
+    const convertToBlob = vi.fn(async (opts: { type: string }) => {
+      expect(opts).toEqual({ type: "image/png" });
+      return outBlob;
+    });
+    class FakeCanvas {
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {}
+      getContext() {
+        return { drawImage: (...args: unknown[]) => draws.push(args) };
+      }
+      convertToBlob(opts: { type: string }) {
+        return convertToBlob(opts);
+      }
+    }
+    vi.stubGlobal("createImageBitmap", createImageBitmap);
+    vi.stubGlobal("OffscreenCanvas", FakeCanvas);
+    try {
+      const result = await patchInpaintedCrop(baseBlob, { x: 12, y: 34, w: 56, h: 78 }, cropBlob);
+
+      expect(result).toBe(outBlob);
+      expect(createImageBitmap).toHaveBeenNthCalledWith(1, baseBlob);
+      expect(createImageBitmap).toHaveBeenNthCalledWith(2, cropBlob);
+      expect(draws).toEqual([
+        [base, 0, 0],
+        [crop, 12, 34, 56, 78],
+      ]);
+      expect(closed).toEqual(["crop", "base"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("closes the base bitmap when decoding the crop fails", async () => {
+    const baseBlob = new Blob(["base"]);
+    const cropBlob = new Blob(["crop"]);
+    const baseClose = vi.fn();
+    const base = { width: 10, height: 10, close: baseClose };
+    const createImageBitmap = vi.fn(async (blob: Blob) => {
+      if (blob === baseBlob) return base;
+      throw new Error("invalid crop");
+    });
+    vi.stubGlobal("createImageBitmap", createImageBitmap);
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return { drawImage: vi.fn() };
+        }
+        convertToBlob() {
+          return Promise.resolve(new Blob());
+        }
+      },
+    );
+    try {
+      await expect(
+        patchInpaintedCrop(baseBlob, { x: 0, y: 0, w: 5, h: 5 }, cropBlob),
+      ).rejects.toThrow("invalid crop");
+      expect(baseClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("patchRenderViaSw", () => {
+  it("sends the patch-render contract and decodes both PNGs", async () => {
+    const rendered = Buffer.from([5, 6, 7]);
+    const inpainted = Buffer.from([8, 9]);
+    const blocks = [block(11)];
+    const cropBox = { x: 10, y: 20, w: 30, h: 40 };
+    sendMessage.mockResolvedValue({
+      b64: rendered.toString("base64"),
+      inpaintedB64: inpainted.toString("base64"),
+      overflows: [[11, 9]],
+    });
+
+    const result = await patchRenderViaSw("page-b64", cropBox, "crop-b64", blocks);
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "patch-render",
+      inpaintedB64: "page-b64",
+      cropBox,
+      cropInpaintedB64: "crop-b64",
+      blocks,
+    });
+    expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(new Uint8Array(rendered));
+    expect(new Uint8Array(await result.inpaintedBlob.arrayBuffer())).toEqual(
+      new Uint8Array(inpainted),
+    );
+    expect(result.overflows).toEqual([[11, 9]]);
+  });
+
+  it("surfaces the worker's error message", async () => {
+    sendMessage.mockResolvedValue({ error: "composite failed" });
+
+    await expect(
+      patchRenderViaSw("page-b64", { x: 0, y: 0, w: 10, h: 10 }, "crop-b64", [block(1)]),
+    ).rejects.toThrow("composite failed");
   });
 });

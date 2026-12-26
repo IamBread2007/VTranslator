@@ -5,8 +5,10 @@ Two cache stages: perception (everything before the LLM) and translation.
 
 import asyncio
 import base64
+import inspect
 import io
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -15,6 +17,7 @@ from typing import Any, Protocol, cast
 
 from PIL import Image, UnidentifiedImageError
 
+from .address import ADDRESS_CAP, merge_address_rules, normalize_address_entry
 from .cache import StageCache, make_key, normalize_context
 from .geometry import contains, sort_reading_order
 from .inpaint import stroke_mask
@@ -28,11 +31,16 @@ from .ocr import (
     resolve_source_lang,
     select_probe_crops,
 )
+from .pool import EndpointRegistry, EndpointSpec, PooledTranslator
 from .schemas import (
+    AddressEntry,
     Block,
     Box,
+    CropTranslateOptions,
+    CropTranslateResponse,
     GlossaryEntry,
     LlmOptions,
+    LlmStrategy,
     Style,
     TranslateOptions,
     TranslateResponse,
@@ -42,6 +50,7 @@ from .translator import (
     PROMPT_VERSION,
     TranslationError,
     TranslationResult,
+    resize_max_edge,
 )
 
 # v3: PP-OCRv5 mobile det/rec replaced server models (CPU speed), CUDA torch.
@@ -93,6 +102,54 @@ def _provider_identity(
     kind: str, base_url: str, model: str, vision: bool
 ) -> tuple[str, str, str, bool]:
     return (kind, base_url.strip().rstrip("/"), model.strip(), vision)
+
+
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_ASCII_LATIN_RE = re.compile(r"[A-Za-z]")
+_VI_DIACRITIC_RE = re.compile(
+    "[ăâđêôơưĂÂĐÊÔƠƯ"
+    "àáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡ"
+    "ùúụủũừứựửữỳýỵỷỹ"
+    "ÀÁẠẢÃẰẮẶẲẴẦẤẬẨẪÈÉẸẺẼỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕỒỐỘỔỖỜỚỢỞỠ"
+    "ÙÚỤỦŨỪỨỰỬỮỲÝỴỶỸ]"
+)
+
+
+def _needs_untranslated_retry(
+    source: str, translated: str | None, src_lang: str, tgt_lang: str
+) -> bool:
+    """True when the model echoed a substantive non-target source string."""
+    if src_lang == tgt_lang:
+        return False
+    if not translated or not translated.strip():
+        return True
+    src = source.strip()
+    if translated.strip() != src:
+        return False
+    if not src or src.lower().startswith(("http://", "https://")):
+        return False
+    if not any(ch.isalnum() for ch in src) or src.isdigit():
+        return False
+    if len(_CJK_RE.findall(src)) >= 2:
+        return True
+    return len(_ASCII_LATIN_RE.findall(src)) >= 6 and not _VI_DIACRITIC_RE.search(src)
+
+
+def _accepted_kwargs(fn: Any, **candidates: Any) -> dict[str, Any]:
+    """Pass optional translator kwargs only when the callable accepts them."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+        return candidates
+    names = {
+        p.name
+        for p in params
+        if p.kind
+        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    return {k: v for k, v in candidates.items() if k in names}
 
 
 class Detector(Protocol):
@@ -342,6 +399,101 @@ def _as_entry(entry: GlossaryEntry | dict[str, str]) -> GlossaryEntry:
     return entry if isinstance(entry, GlossaryEntry) else GlossaryEntry(**entry)
 
 
+def _normalized_result(result: TranslationResult) -> TranslationResult:
+    rules = [
+        normalize_address_entry(entry)
+        for entry in (getattr(result, "address_rules", ()) or ())
+    ]
+    return TranslationResult(
+        translations=result.translations,
+        glossary=[_as_entry(g).model_dump() for g in result.glossary],
+        address_rules=rules,
+    )
+
+
+class _SharedTranslatorAdapter:
+    """Present the shared .env translator without transferring ownership."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def translate_full(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        src: str,
+        tgt: str,
+        prev_context: Sequence[str],
+        warnings: list[str] | None = None,
+        glossary: Sequence[dict[str, str]] = (),
+        **kwargs: Any,
+    ) -> TranslationResult:
+        full = getattr(self._inner, "translate_full", None)
+        if callable(full):
+            extra = _accepted_kwargs(full, **kwargs)
+            return full(
+                page,
+                items,
+                src,
+                tgt,
+                prev_context,
+                warnings=warnings,
+                glossary=glossary,
+                **extra,
+            )
+        result = self._inner.translate(
+            page, items, src, tgt, list(prev_context), warnings=warnings
+        )
+        return TranslationResult(translations=result, glossary=[])
+
+    async def translate_async_full(
+        self,
+        page: Image.Image,
+        items: Sequence[tuple[int, Box, str]],
+        src: str,
+        tgt: str,
+        prev_context: Sequence[str],
+        warnings: list[str] | None = None,
+        glossary: Sequence[dict[str, str]] = (),
+        **kwargs: Any,
+    ) -> TranslationResult:
+        full_async = getattr(self._inner, "translate_async_full", None)
+        if callable(full_async):
+            extra = _accepted_kwargs(full_async, **kwargs)
+            return await full_async(
+                page,
+                items,
+                src,
+                tgt,
+                prev_context,
+                warnings=warnings,
+                glossary=glossary,
+                **extra,
+            )
+        async_call = getattr(self._inner, "translate_async", None)
+        if callable(async_call):
+            translated = await async_call(
+                page, items, src, tgt, prev_context, warnings=warnings
+            )
+            return TranslationResult(translations=translated, glossary=[])
+        return await asyncio.to_thread(
+            self.translate_full,
+            page,
+            items,
+            src,
+            tgt,
+            prev_context,
+            warnings,
+            glossary,
+            **kwargs,
+        )
+
+    async def aclose(self) -> None:
+        # The shared translator outlives every request; closing it would break
+        # the next page.
+        return None
+
+
 class Pipeline:
     def __init__(
         self,
@@ -361,6 +513,10 @@ class Pipeline:
         max_image_bytes: int,
         max_dimension: int,
         max_pixels: int,
+        llm_api_key: str = "",
+        env_fallbacks: Sequence[LlmOptions] = (),
+        default_strategy: LlmStrategy = "failover",
+        endpoint_registry: EndpointRegistry | None = None,
     ):
         self.detector = detector
         self.get_ocr = get_ocr
@@ -371,12 +527,21 @@ class Pipeline:
         self.ocr_engine = ocr_engine
         self.llm_model = llm_model
         self.llm_base_url = llm_base_url
+        self.llm_api_key = llm_api_key
         self.llm_vision = llm_vision
         self.translator_factory = translator_factory
+        self.env_fallbacks = list(env_fallbacks)
+        self.default_strategy = default_strategy
+        self.endpoint_registry = (
+            endpoint_registry if endpoint_registry is not None else EndpointRegistry()
+        )
         self.perception_config = perception_config
         self.max_image_bytes = max_image_bytes
         self.max_dimension = max_dimension
         self.max_pixels = max_pixels
+        # Last completed page as a bounded copy; next page uses it for the
+        # previous-page zoom-in check without retaining full-resolution art.
+        self._last_page: Image.Image | None = None
         # Models (torch/paddle) are not guaranteed thread-safe, and the
         # detector, OCR and inpainter all load weights onto the same GPU, so a
         # lock per resource would raise peak VRAM with no guard on when the
@@ -501,17 +666,150 @@ class Pipeline:
         with self._infer_lock:
             return self._perceive(page, requested)
 
-    def _resolve_provider(self, opts: TranslateOptions) -> tuple[str, str, str, bool]:
-        """Validate provider presence and identity without creating clients."""
-        llm = opts.llm
-        if llm is not None:
-            return _provider_identity(llm.kind, llm.base_url, llm.model, llm.vision)
-        identity = _provider_identity(
-            "openai", self.llm_base_url, self.llm_model, self.llm_vision
+    def _perceive_crop(self, crop: Image.Image, requested: str) -> tuple[dict, bytes]:
+        found = self.detector.detect(crop)
+        bubbles = [b for b, k, _ in found if k == "bubble"]
+        texts = [(b, k, s) for b, k, s in found if k in TEXT_KINDS]
+        full_box = Box(x=0, y=0, w=crop.width, h=crop.height)
+        used_fallback = False
+        if not texts:
+            texts = [(full_box, "text_bubble", 1.0)]
+            used_fallback = True
+
+        probe_boxes = select_probe_crops([b for b, _, _ in texts], crop.height)
+        crops = [crop_with_padding(crop, b) for b in probe_boxes]
+        res = resolve_source_lang(
+            crops,
+            requested,
+            primary=make_probe("paddle:v5", self.get_ocr),
+            korean=make_probe("paddle:korean", self.get_ocr),
         )
-        if self.translator is None or not identity[1] or not identity[2]:
+        engine = self.get_ocr(choose_engine(self.ocr_engine, res.lang))
+
+        read: list[tuple[Box, str, str]] = []
+        for box, kind, score in texts:
+            text = read_crop(engine, crop, box).text.strip()
+            if used_fallback:
+                # The whole crop is the only target, so junk scoring would only
+                # throw away the user's dragged selection.
+                if text:
+                    read.append((box, kind, text))
+            elif text and not is_junk(text, kind, score):
+                read.append((box, kind, text))
+
+        if not read and not used_fallback:
+            text = read_crop(engine, crop, full_box).text.strip()
+            if text:
+                read = [(full_box, "text_bubble", text)]
+                bubbles = []
+
+        if not read:
+            meta = {
+                "lang": res.lang,
+                "warnings": [*res.warnings, "no readable text"],
+                "blocks": [],
+            }
+            return meta, _png_bytes(crop)
+
+        groups = group_blocks(read, bubbles)
+        order = sort_reading_order(
+            [g[0] for g in groups], rtl=res.lang == "ja", bubbles=tuple(bubbles)
+        )
+        # Style MUST be measured on the original crop before inpainting; the
+        # mask only selects glyph pixels inside that original image.
+        crop_mask = stroke_mask(crop, [b for b, _, _ in read])
+        styles: dict[int, Style] = {}
+        for idx in order:
+            box, kind, text, _parent = groups[idx]
+            styles[idx] = self.style_estimator(
+                crop,
+                box,
+                kind,
+                text.count("\n") + 1,
+                mask_roi=crop_mask,
+                source=text,
+            )
+
+        inpainted = self.inpainter.inpaint(crop, [(b, k) for b, k, _ in read])
+        clean = inpainted.convert("L")
+        blocks: list[dict] = []
+        for n, idx in enumerate(order, start=1):
+            box, kind, text, parent = groups[idx]
+            render = shrink_box(parent) if parent else box
+            blocks.append(
+                {
+                    "id": n,
+                    "box": box.model_dump(),
+                    "render_box": render.model_dump(),
+                    "kind": kind,
+                    "source": text,
+                    "style": styles[idx].model_dump(),
+                    "slice_widths": slice_widths(clean, box, parent),
+                }
+            )
+        meta = {"lang": res.lang, "warnings": list(res.warnings), "blocks": blocks}
+        return meta, _png_bytes(inpainted)
+
+    def _perceive_crop_locked(
+        self, crop: Image.Image, requested: str
+    ) -> tuple[dict, bytes]:
+        with self._infer_lock:
+            return self._perceive_crop(crop, requested)
+
+    def _resolve_endpoints(
+        self, opts: TranslateOptions
+    ) -> tuple[list[tuple[LlmOptions | None, tuple[str, str, str, bool]]], LlmStrategy]:
+        """Validate provider presence and build the ordered endpoint list."""
+        endpoints: list[tuple[LlmOptions | None, tuple[str, str, str, bool]]] = []
+        if opts.llm is not None:
+            endpoints.append(
+                (
+                    opts.llm,
+                    _provider_identity(
+                        opts.llm.kind,
+                        opts.llm.base_url,
+                        opts.llm.model,
+                        opts.llm.vision,
+                    ),
+                )
+            )
+        elif (
+            self.translator is not None
+            and self.llm_base_url.strip()
+            and self.llm_model.strip()
+        ):
+            endpoints.append(
+                (
+                    None,
+                    _provider_identity(
+                        "openai", self.llm_base_url, self.llm_model, self.llm_vision
+                    ),
+                )
+            )
+
+        if opts.llm_fallbacks:
+            fallbacks = list(opts.llm_fallbacks)
+        elif opts.llm is None:
+            fallbacks = list(self.env_fallbacks)
+        else:
+            # An explicit request provider opts out of .env fallbacks unless the
+            # request names its own.
+            fallbacks = []
+        for llm in fallbacks:
+            endpoints.append(
+                (
+                    llm,
+                    _provider_identity(llm.kind, llm.base_url, llm.model, llm.vision),
+                )
+            )
+        if not endpoints:
             raise ProviderNotConfiguredError("translation provider not configured")
-        return identity
+        strategy: LlmStrategy = (
+            opts.llm_strategy
+            if opts.llm is not None or opts.llm_fallbacks
+            else self.default_strategy
+        )
+        return endpoints, strategy
 
     def _make_request_translator(self, llm: LlmOptions) -> OwnedTranslator:
         # The factory owns the clients it creates; run_async closes this object.
@@ -524,6 +822,69 @@ class Pipeline:
             raise ProviderNotConfiguredError("translation provider not configured")
         return self.translator
 
+    def _acquire_translator(
+        self,
+        endpoints: Sequence[tuple[LlmOptions | None, tuple[str, str, str, bool]]],
+        strategy: LlmStrategy,
+    ) -> tuple[OwnedTranslator | None, Translator | OwnedTranslator]:
+        if len(endpoints) == 1:
+            llm = endpoints[0][0]
+            if llm is not None:
+                owned = self._make_request_translator(llm)
+                return owned, owned
+            return None, self._require_fallback()
+
+        specs: list[EndpointSpec] = []
+        spec_llm: dict[int, LlmOptions | None] = {}
+        for llm, _identity in endpoints:
+            if llm is None:
+                spec = EndpointSpec(
+                    kind="openai",
+                    base_url=self.llm_base_url,
+                    api_key=self.llm_api_key,
+                    model=self.llm_model,
+                    vision=self.llm_vision,
+                    label="default",
+                )
+            else:
+                spec = EndpointSpec(
+                    kind=llm.kind,
+                    base_url=llm.base_url,
+                    api_key=llm.api_key,
+                    model=llm.model,
+                    vision=llm.vision,
+                )
+            specs.append(spec)
+            spec_llm[id(spec)] = llm
+
+        def make_attempt(spec: EndpointSpec) -> Any:
+            llm = spec_llm[id(spec)]
+            if llm is not None:
+                return self._make_request_translator(llm)
+            if self.translator_factory is not None:
+                # The .env primary is rebuilt per attempt like any request
+                # provider, so the factory keeps ownership and cleanup.
+                return self.translator_factory(
+                    LlmOptions(
+                        kind=spec.kind,
+                        base_url=spec.base_url,
+                        api_key=spec.api_key,
+                        model=spec.model,
+                        vision=spec.vision,
+                    )
+                )
+            # Never give the long-lived .env translator to the pool: every
+            # pooled attempt is closed when it ends.
+            return _SharedTranslatorAdapter(self._require_fallback())
+
+        owned = PooledTranslator(
+            specs,
+            make_attempt,
+            strategy=strategy,
+            registry=self.endpoint_registry,
+        )
+        return owned, owned
+
     async def _translate_async(
         self,
         translator: Translator | OwnedTranslator,
@@ -534,21 +895,33 @@ class Pipeline:
         ctx: list[str],
         warnings: list[str],
         glossary: Sequence[GlossaryEntry | dict[str, str]] = (),
+        address_rules: Sequence[AddressEntry | dict[str, Any]] = (),
+        prev_page: Image.Image | None = None,
     ) -> TranslationResult:
         # A translator that implements the async path can be cancelled mid-request,
         # which is what stops the provider generating and billing further tokens.
         # One that does not is pushed to a thread so the event loop keeps running.
         full_async = getattr(translator, "translate_async_full", None)
-        if full_async is not None:
+        if callable(full_async):
+            extra = _accepted_kwargs(
+                full_async, address_rules=address_rules, prev_page=prev_page
+            )
             result = await full_async(
-                page, items, lang, tgt, ctx, warnings=warnings, glossary=glossary
+                page,
+                items,
+                lang,
+                tgt,
+                ctx,
+                warnings=warnings,
+                glossary=glossary,
+                **extra,
             )
-            return TranslationResult(
-                translations=result.translations,
-                glossary=[_as_entry(g).model_dump() for g in result.glossary],
-            )
+            return _normalized_result(result)
         full_sync = getattr(translator, "translate_full", None)
-        if full_sync is not None:
+        if callable(full_sync):
+            extra = _accepted_kwargs(
+                full_sync, address_rules=address_rules, prev_page=prev_page
+            )
             result = await asyncio.to_thread(
                 full_sync,
                 page,
@@ -558,30 +931,108 @@ class Pipeline:
                 ctx,
                 warnings=warnings,
                 glossary=glossary,
+                **extra,
             )
-            return TranslationResult(
-                translations=result.translations,
-                glossary=[_as_entry(g).model_dump() for g in result.glossary],
-            )
+            return _normalized_result(result)
         # Translators written before the glossary exist only return the
         # translations half, so there is nothing to feed to the next page.
         async_call = getattr(translator, "translate_async", None)
-        if async_call is not None:
+        if callable(async_call):
             tr = await async_call(page, items, lang, tgt, ctx, warnings=warnings)
             return TranslationResult(translations=tr, glossary=[])
         sync_call = getattr(translator, "translate", None)
-        if sync_call is None:
-            raise TranslationError("translator has no translation entry point")
-        tr = await asyncio.to_thread(
-            sync_call,
+        if callable(sync_call):
+            tr = await asyncio.to_thread(
+                sync_call,
+                page,
+                items,
+                lang,
+                tgt,
+                ctx,
+                warnings=warnings,
+            )
+            return TranslationResult(translations=tr, glossary=[])
+        raise TranslationError("translator has no translation entry point")
+
+    async def _translate_with_retry(
+        self,
+        translator: Translator | OwnedTranslator,
+        page: Image.Image,
+        items: list[tuple[int, Box, str]],
+        lang: str,
+        tgt: str,
+        ctx: list[str],
+        warnings: list[str],
+        glossary_in: list[GlossaryEntry],
+        address_rules_in: list[AddressEntry],
+        prev_page: Image.Image | None,
+    ) -> tuple[dict[int, str], list[GlossaryEntry], list[AddressEntry]]:
+        result = await self._translate_async(
+            translator,
             page,
             items,
             lang,
             tgt,
             ctx,
-            warnings=warnings,
+            warnings,
+            glossary_in,
+            address_rules=address_rules_in,
+            prev_page=prev_page,
         )
-        return TranslationResult(translations=tr, glossary=[])
+        translations = dict(result.translations)
+        glossary = [_as_entry(g) for g in result.glossary]
+        rules = merge_address_rules((), result.address_rules)
+        # Only run targeted recovery when pass 1 produced at least one output
+        # (a partial page or echoed source). An empty dict means the translator
+        # already exhausted its own retries on an unusable reply, so re-sending
+        # the whole page would double-bill without helping.
+        retry_items = (
+            [
+                it
+                for it in items
+                if _needs_untranslated_retry(it[2], translations.get(it[0]), lang, tgt)
+            ]
+            if translations
+            else []
+        )
+        if retry_items:
+            try:
+                extra = await self._translate_async(
+                    translator,
+                    page,
+                    retry_items,
+                    lang,
+                    tgt,
+                    ctx,
+                    warnings,
+                    glossary_in,
+                    address_rules=address_rules_in,
+                    prev_page=prev_page,
+                )
+            except TranslationError as exc:
+                log.warning("untranslated retry failed: %s", exc)
+                warnings.append("untranslated retry failed")
+            else:
+                sources = {bid: text for bid, _, text in retry_items}
+                for bid, new_text in extra.translations.items():
+                    if bid not in sources or not new_text or not new_text.strip():
+                        continue
+                    old = translations.get(bid)
+                    if (
+                        old is None
+                        or not old.strip()
+                        or new_text.strip() != sources[bid].strip()
+                    ):
+                        translations[bid] = new_text
+                terms = {g.term for g in glossary}
+                for g in extra.glossary:
+                    entry = _as_entry(g)
+                    if entry.term not in terms:
+                        glossary.append(entry)
+                        terms.add(entry.term)
+                rules = merge_address_rules(rules, extra.address_rules)
+        address_rules = [AddressEntry(**r) for r in rules]
+        return translations, glossary, address_rules
 
     def run(self, image_bytes: bytes, opts: TranslateOptions) -> TranslateResponse:
         # Single implementation, two entry points: the CLI and the existing tests
@@ -621,44 +1072,55 @@ class Pipeline:
         raw_blocks: list[dict] = meta["blocks"]
         translations: dict[int, str] = {}
         glossary: list[GlossaryEntry] = []
+        address_rules: list[AddressEntry] = []
         t_hit = None
 
         if raw_blocks:
-            provider = self._resolve_provider(opts)
+            endpoints, strategy = self._resolve_endpoints(opts)
+            identities = [identity for _, identity in endpoints]
             ctx = normalize_context(opts.prev_context)
             # A previous page can hand over more terms than the prompt should carry.
             glossary_in = list(opts.glossary[-GLOSSARY_CAP:])
-            t_key = make_key(
+            address_rules_in = list(opts.address_rules[-ADDRESS_CAP:])
+            key_parts: list[Any] = [
                 "translation",
                 p_key,
                 lang,
                 opts.target_lang,
-                *provider,
+                *identities[0],
                 PROMPT_VERSION,
                 ctx,
                 # The glossary changes the translation, so it belongs in the key.
                 [g.model_dump() for g in glossary_in],
-            )
+                # Prior address rules steer pronouns, so they key apart too.
+                [a.model_dump() for a in address_rules_in],
+            ]
+            if len(identities) > 1:
+                # Multi-endpoint behaviour (fallback set and strategy) changes
+                # which provider may answer, without ever naming a credential.
+                key_parts.extend(identities[1:])
+                key_parts.append(strategy)
+            t_key = make_key(*key_parts)
             stored = self.cache.get_translation(t_key)
             t_hit = stored is not None
             if stored is not None:
                 translations = {int(k): v for k, v in stored["translations"].items()}
                 glossary = [GlossaryEntry(**g) for g in stored["glossary"]]
+                address_rules = [
+                    AddressEntry(**a) for a in stored.get("address_rules", [])
+                ]
             else:
                 # Everything above was free. This is the point where the run
                 # starts costing money, so it is the last checkpoint before it.
                 await asyncio.sleep(0)
                 items = [(b["id"], Box(**b["box"]), b["source"]) for b in raw_blocks]
-                owned = (
-                    self._make_request_translator(opts.llm)
-                    if opts.llm is not None
-                    else None
-                )
-                translator: Translator | OwnedTranslator = (
-                    owned if owned is not None else self._require_fallback()
-                )
+                owned, translator = self._acquire_translator(endpoints, strategy)
                 try:
-                    result = await self._translate_async(
+                    (
+                        translations,
+                        glossary,
+                        address_rules,
+                    ) = await self._translate_with_retry(
                         translator,
                         page,
                         items,
@@ -667,6 +1129,8 @@ class Pipeline:
                         ctx,
                         warnings,
                         glossary_in,
+                        address_rules_in,
+                        self._last_page,
                     )
                 finally:
                     if owned is not None:
@@ -678,8 +1142,6 @@ class Pipeline:
                             log.warning(
                                 "request translator close failed", exc_info=True
                             )
-                translations = result.translations
-                glossary = [_as_entry(g) for g in result.glossary]
                 # Written only after a completed translation, so a cancelled run
                 # leaves nothing that a later read could mistake for a hit.
                 self.cache.put_translation(
@@ -687,6 +1149,7 @@ class Pipeline:
                     {
                         "translations": {str(k): v for k, v in translations.items()},
                         "glossary": [g.model_dump() for g in glossary],
+                        "address_rules": [a.model_dump() for a in address_rules],
                     },
                 )
 
@@ -705,6 +1168,8 @@ class Pipeline:
             t_hit,
             len(blocks),
         )
+        # Keep a bounded copy for the next page's zoom-in check.
+        self._last_page = resize_max_edge(page.copy())
         return TranslateResponse(
             width=page.width,
             height=page.height,
@@ -713,4 +1178,99 @@ class Pipeline:
             blocks=blocks,
             warnings=warnings,
             glossary=glossary,
+            address_rules=address_rules,
+        )
+
+    def translate_crop(
+        self, image_bytes: bytes, opts: CropTranslateOptions
+    ) -> CropTranslateResponse:
+        return asyncio.run(self.translate_crop_async(image_bytes, opts))
+
+    async def translate_crop_async(
+        self, image_bytes: bytes, opts: CropTranslateOptions
+    ) -> CropTranslateResponse:
+        # The crop still passes full-image safety bounds before any decode.
+        page = self._open(image_bytes)
+        x0 = max(0, min(opts.crop_box.x, page.width))
+        y0 = max(0, min(opts.crop_box.y, page.height))
+        x1 = max(0, min(opts.crop_box.x + opts.crop_box.w, page.width))
+        y1 = max(0, min(opts.crop_box.y + opts.crop_box.h, page.height))
+        cw, ch = x1 - x0, y1 - y0
+        if cw < 4 or ch < 4:
+            raise UnsupportedImageError("crop box out of bounds or too small")
+        clamped = Box(x=x0, y=y0, w=cw, h=ch)
+        crop_img = page.crop((x0, y0, x1, y1))
+
+        # Checkpoint before inference so a stop requested in flight is honoured.
+        await asyncio.sleep(0)
+        meta, crop_png = await asyncio.to_thread(
+            self._perceive_crop_locked, crop_img, opts.source_lang
+        )
+        lang: str = meta["lang"]
+        warnings: list[str] = list(meta.get("warnings", []))
+        raw_blocks: list[dict] = meta["blocks"]
+
+        translations: dict[int, str] = {}
+        glossary: list[GlossaryEntry] = []
+        address_rules: list[AddressEntry] = []
+        if raw_blocks:
+            endpoints, strategy = self._resolve_endpoints(opts)
+            ctx = normalize_context(opts.prev_context)
+            glossary_in = list(opts.glossary[-GLOSSARY_CAP:])
+            address_rules_in = list(opts.address_rules[-ADDRESS_CAP:])
+            items = [(b["id"], Box(**b["box"]), b["source"]) for b in raw_blocks]
+            owned, translator = self._acquire_translator(endpoints, strategy)
+            try:
+                (
+                    translations,
+                    glossary,
+                    address_rules,
+                ) = await self._translate_with_retry(
+                    translator,
+                    crop_img,
+                    items,
+                    lang,
+                    opts.target_lang,
+                    ctx,
+                    warnings,
+                    glossary_in,
+                    address_rules_in,
+                    None,
+                )
+            finally:
+                if owned is not None:
+                    try:
+                        await owned.aclose()
+                    except Exception:
+                        log.warning("request translator close failed", exc_info=True)
+
+        blocks: list[Block] = []
+        for b in raw_blocks:
+            tr = translations.get(b["id"])
+            if not tr:
+                warnings.append(f"missing translation for id {b['id']}")
+                tr = b["source"]
+            # Blocks are reported in full-page coordinates even though the crop
+            # was translated in its own local coordinate space.
+            box = {
+                **b["box"],
+                "x": b["box"]["x"] + clamped.x,
+                "y": b["box"]["y"] + clamped.y,
+            }
+            render = {
+                **b["render_box"],
+                "x": b["render_box"]["x"] + clamped.x,
+                "y": b["render_box"]["y"] + clamped.y,
+            }
+            blocks.append(
+                Block(**{**b, "box": box, "render_box": render}, translation=tr)
+            )
+        return CropTranslateResponse(
+            crop_box=clamped,
+            crop_inpainted_png=base64.b64encode(crop_png).decode("ascii"),
+            blocks=blocks,
+            resolved_source_lang=lang,  # type: ignore[arg-type]
+            warnings=warnings,
+            glossary=glossary,
+            address_rules=address_rules,
         )

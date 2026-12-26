@@ -1,5 +1,6 @@
-import { loadSettings, saveSettings, DEFAULTS } from "./settings";
+import { loadSettings, saveSettings, DEFAULTS, MAX_FALLBACK_PROVIDERS } from "./settings";
 import type { ProviderSettings, Settings } from "./settings";
+import type { LlmStrategy } from "./types";
 import {
   MODE_EXAMPLES,
   READER_MODES,
@@ -119,6 +120,11 @@ const providerApiKeyRow = $<HTMLDivElement>("providerApiKeyRow");
 const providerGoogleNote = $<HTMLDivElement>("providerGoogleNote");
 const providerPrivacy = $<HTMLSpanElement>("providerPrivacy");
 const toggleApiKey = $<HTMLButtonElement>("toggleApiKey");
+const fallbackDetails = $<HTMLDetailsElement>("fallbackDetails");
+const fallbackCount = $<HTMLSpanElement>("fallbackCount");
+const fallbackList = $<HTMLUListElement>("fallbackList");
+const addFallback = $<HTMLButtonElement>("addFallback");
+const providerStrategy = $<HTMLSelectElement>("providerStrategy");
 const preferencesForm = $<HTMLFormElement>("preferencesForm");
 
 const SECTIONS = ["connections", "preferences", "readers"] as const;
@@ -131,13 +137,307 @@ function sectionFromHash(): SectionName | null {
     : null;
 }
 
+function setKeyVisible(
+  input: HTMLInputElement,
+  button: HTMLButtonElement,
+  reveal: boolean,
+): void {
+  input.type = reveal ? "text" : "password";
+  button.setAttribute("aria-pressed", String(reveal));
+  const label = reveal ? "Ẩn API key" : "Hiện API key";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+}
+
 /** A revealed key goes back behind dots whenever its panel is left. */
 function maskApiKey(): void {
-  providerApiKey.type = "password";
-  toggleApiKey.setAttribute("aria-pressed", "false");
-  toggleApiKey.setAttribute("aria-label", "Hiện API key");
-  toggleApiKey.title = "Hiện API key";
+  setKeyVisible(providerApiKey, toggleApiKey, false);
+  for (const entry of fallbackEntries) {
+    setKeyVisible(entry.apiKey, entry.toggle, false);
+  }
 }
+
+interface FallbackEntry {
+  uid: number;
+  li: HTMLLIElement;
+  title: HTMLSpanElement;
+  kind: HTMLSelectElement;
+  baseUrl: HTMLInputElement;
+  baseUrlError: HTMLParagraphElement;
+  model: HTMLInputElement;
+  modelError: HTMLParagraphElement;
+  apiKey: HTMLInputElement;
+  toggle: HTMLButtonElement;
+  visionWrap: HTMLLabelElement;
+  vision: HTMLInputElement;
+  remove: HTMLButtonElement;
+}
+
+let fallbackEntries: FallbackEntry[] = [];
+let fallbackUid = 0;
+/** Guards against a deferred load wiping fallbacks the user already touched. */
+let fallbacksEdited = false;
+
+function eyeIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "19");
+  svg.setAttribute("height", "19");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z");
+  const circle = document.createElementNS(ns, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "3");
+  svg.append(path, circle);
+  return svg;
+}
+
+function syncFallbackKind(entry: FallbackEntry): void {
+  entry.visionWrap.hidden = entry.kind.value === "google";
+}
+
+function createFallbackEntry(profile: ProviderSettings): FallbackEntry {
+  const uid = ++fallbackUid;
+  const li = document.createElement("li");
+  li.className = "moon-fallback-entry";
+  li.dataset.fallbackUid = String(uid);
+
+  const head = document.createElement("div");
+  head.className = "moon-fallback-entry-head";
+  const title = document.createElement("span");
+  title.className = "moon-fallback-entry-title";
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "moon-fallback-remove";
+  remove.dataset.fallbackAction = "remove";
+  remove.textContent = "Xoá";
+  head.append(title, remove);
+
+  const kindId = `fallback-${uid}-kind`;
+  const kindRow = document.createElement("div");
+  kindRow.className = "moon-row";
+  const kindLabel = document.createElement("label");
+  kindLabel.htmlFor = kindId;
+  kindLabel.textContent = "Loại nhà cung cấp";
+  const kind = document.createElement("select");
+  kind.id = kindId;
+  kind.name = "fallbackKind";
+  kind.className = "moon-field";
+  kind.dataset.fallbackField = "kind";
+  for (const [value, text] of [
+    ["openai", "Local model / OpenAI-compatible"],
+    ["google", "Google Translate"],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    kind.appendChild(option);
+  }
+  kind.value = profile.kind;
+  kindRow.append(kindLabel, kind);
+
+  const pair = document.createElement("div");
+  pair.className = "moon-field-pair";
+
+  const baseUrlId = `fallback-${uid}-baseUrl`;
+  const baseUrlErrorId = `${baseUrlId}Error`;
+  const baseUrlRow = document.createElement("div");
+  baseUrlRow.className = "moon-row";
+  const baseUrlLabel = document.createElement("label");
+  baseUrlLabel.htmlFor = baseUrlId;
+  baseUrlLabel.textContent = "API base URL";
+  const baseUrl = document.createElement("input");
+  baseUrl.id = baseUrlId;
+  baseUrl.name = "fallbackBaseUrl";
+  baseUrl.className = "moon-field moon-code";
+  baseUrl.type = "url";
+  baseUrl.autocomplete = "off";
+  baseUrl.spellcheck = false;
+  baseUrl.placeholder = "http://127.0.0.1:8080/v1";
+  baseUrl.dataset.fallbackField = "baseUrl";
+  const baseUrlError = document.createElement("p");
+  baseUrlError.id = baseUrlErrorId;
+  baseUrlError.className = "moon-field-error";
+  baseUrlError.hidden = true;
+  baseUrlRow.append(baseUrlLabel, baseUrl, baseUrlError);
+
+  const modelId = `fallback-${uid}-model`;
+  const modelErrorId = `${modelId}Error`;
+  const modelRow = document.createElement("div");
+  modelRow.className = "moon-row";
+  const modelLabel = document.createElement("label");
+  modelLabel.htmlFor = modelId;
+  modelLabel.textContent = "Model";
+  const model = document.createElement("input");
+  model.id = modelId;
+  model.name = "fallbackModel";
+  model.className = "moon-field moon-code";
+  model.type = "text";
+  model.autocomplete = "off";
+  model.spellcheck = false;
+  model.placeholder = "qwen2.5-vl-7b";
+  model.dataset.fallbackField = "model";
+  const modelError = document.createElement("p");
+  modelError.id = modelErrorId;
+  modelError.className = "moon-field-error";
+  modelError.hidden = true;
+  modelRow.append(modelLabel, model, modelError);
+
+  pair.append(baseUrlRow, modelRow);
+
+  const keyId = `fallback-${uid}-apiKey`;
+  const keyRow = document.createElement("div");
+  keyRow.className = "moon-row";
+  const keyLabel = document.createElement("label");
+  keyLabel.htmlFor = keyId;
+  keyLabel.textContent = "API key";
+  const keyWrap = document.createElement("div");
+  keyWrap.className = "moon-key-wrap";
+  const apiKey = document.createElement("input");
+  apiKey.id = keyId;
+  apiKey.name = "fallbackApiKey";
+  apiKey.className = "moon-field moon-code moon-key-input";
+  apiKey.type = "password";
+  apiKey.autocomplete = "off";
+  apiKey.spellcheck = false;
+  apiKey.placeholder = "Không bắt buộc với local";
+  apiKey.dataset.fallbackField = "apiKey";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "moon-key-toggle";
+  toggle.dataset.fallbackAction = "toggle-key";
+  toggle.setAttribute("aria-pressed", "false");
+  toggle.setAttribute("aria-label", "Hiện API key");
+  toggle.title = "Hiện API key";
+  toggle.append(eyeIcon());
+  keyWrap.append(apiKey, toggle);
+  keyRow.append(keyLabel, keyWrap);
+
+  const visionWrap = document.createElement("label");
+  visionWrap.className = "moon-vision moon-fallback-vision";
+  const vision = document.createElement("input");
+  vision.type = "checkbox";
+  vision.dataset.fallbackField = "vision";
+  const visionText = document.createElement("span");
+  const visionTitle = document.createElement("span");
+  visionTitle.className = "moon-vision-title";
+  visionTitle.textContent = "Model hỗ trợ ảnh (vision)";
+  visionText.append(visionTitle);
+  visionWrap.append(vision, visionText);
+
+  baseUrl.value = profile.baseUrl;
+  model.value = profile.model;
+  apiKey.value = profile.apiKey;
+  vision.checked = profile.vision;
+
+  li.append(head, kindRow, pair, keyRow, visionWrap);
+
+  const entry: FallbackEntry = {
+    uid,
+    li,
+    title,
+    kind,
+    baseUrl,
+    baseUrlError,
+    model,
+    modelError,
+    apiKey,
+    toggle,
+    visionWrap,
+    vision,
+    remove,
+  };
+  syncFallbackKind(entry);
+
+  kind.addEventListener("change", () => {
+    fallbacksEdited = true;
+    syncFallbackKind(entry);
+    if (entry.kind.value === "google") {
+      setFieldError({ input: baseUrl, error: baseUrlError, label: "" }, "");
+      setFieldError({ input: model, error: modelError, label: "" }, "");
+    }
+  });
+  toggle.addEventListener("click", () => {
+    setKeyVisible(apiKey, toggle, apiKey.type === "password");
+  });
+  remove.addEventListener("click", () => {
+    fallbacksEdited = true;
+    fallbackEntries = fallbackEntries.filter((item) => item !== entry);
+    li.remove();
+    renumberFallbacks();
+    syncFallbackChrome();
+  });
+  return entry;
+}
+
+function renumberFallbacks(): void {
+  fallbackEntries.forEach((entry, index) => {
+    entry.title.textContent = `Dự phòng ${index + 1}`;
+  });
+}
+
+function syncFallbackChrome(): void {
+  fallbackCount.textContent = String(fallbackEntries.length);
+  addFallback.disabled = fallbackEntries.length >= MAX_FALLBACK_PROVIDERS;
+}
+
+function renderFallbacks(profiles: readonly ProviderSettings[]): void {
+  fallbackEntries = [];
+  fallbackList.replaceChildren();
+  for (const profile of profiles.slice(0, MAX_FALLBACK_PROVIDERS)) {
+    const entry = createFallbackEntry(profile);
+    fallbackEntries.push(entry);
+    fallbackList.appendChild(entry.li);
+  }
+  renumberFallbacks();
+  syncFallbackChrome();
+}
+
+function fallbacksFromForm(): ProviderSettings[] {
+  return fallbackEntries.map((entry) => ({
+    kind: entry.kind.value === "google" ? "google" : "openai",
+    baseUrl: entry.baseUrl.value.trim().replace(/\/+$/, ""),
+    apiKey: entry.apiKey.value,
+    model: entry.model.value.trim(),
+    vision: entry.vision.checked,
+  }));
+}
+
+function strategyFromForm(): LlmStrategy {
+  return providerStrategy.value === "round_robin" ? "round_robin" : "failover";
+}
+
+addFallback.addEventListener("click", () => {
+  if (fallbackEntries.length >= MAX_FALLBACK_PROVIDERS) return;
+  fallbacksEdited = true;
+  const entry = createFallbackEntry({
+    kind: "openai",
+    baseUrl: "",
+    apiKey: "",
+    model: "",
+    vision: true,
+  });
+  fallbackEntries.push(entry);
+  fallbackList.appendChild(entry.li);
+  renumberFallbacks();
+  syncFallbackChrome();
+  entry.kind.focus();
+});
+
+fallbackList.addEventListener("input", () => {
+  fallbacksEdited = true;
+});
+fallbackList.addEventListener("change", () => {
+  fallbacksEdited = true;
+});
 
 function showSection(name: SectionName, updateHash = false): void {
   for (const section of SECTIONS) {
@@ -210,7 +510,9 @@ function setFieldError(field: Field, message: string): void {
     .split(/\s+/)
     .filter((id) => id && id !== field.error.id);
   if (message) ids.push(field.error.id);
-  field.input.setAttribute("aria-describedby", ids.join(" "));
+  const describedBy = ids.join(" ");
+  if (describedBy) field.input.setAttribute("aria-describedby", describedBy);
+  else field.input.removeAttribute("aria-describedby");
 }
 
 function renderProviderSummary(invalid: Field[]): void {
@@ -236,22 +538,55 @@ function renderProviderSummary(invalid: Field[]): void {
 
 /** Applies inline errors for every provider field and returns the invalid ones. */
 function validateProvider(): Field[] {
+  const invalid: Field[] = [];
   // Google owns its endpoint, so URL and model are neither shown nor required.
   if (providerKind.value === "google") {
     for (const field of Object.values(PROVIDER_FIELDS)) setFieldError(field, "");
-    providerSummary.hidden = true;
-    return [];
+  } else {
+    const problems = {
+      baseUrl: baseUrlProblem(providerBaseUrl.value),
+      model: modelProblem(providerModel.value),
+    };
+    for (const key of ["baseUrl", "model"] as const) {
+      const field = PROVIDER_FIELDS[key];
+      setFieldError(field, problems[key]);
+      if (problems[key]) invalid.push(field);
+    }
   }
-  const problems = {
-    baseUrl: baseUrlProblem(providerBaseUrl.value),
-    model: modelProblem(providerModel.value),
-  };
-  const invalid: Field[] = [];
-  for (const key of ["baseUrl", "model"] as const) {
-    const field = PROVIDER_FIELDS[key];
-    setFieldError(field, problems[key]);
-    if (problems[key]) invalid.push(field);
-  }
+
+  let fallbackInvalid = false;
+  fallbackEntries.forEach((entry, index) => {
+    const urlField: Field = {
+      input: entry.baseUrl,
+      error: entry.baseUrlError,
+      label: `Dự phòng ${index + 1} — API base URL`,
+    };
+    const modelField: Field = {
+      input: entry.model,
+      error: entry.modelError,
+      label: `Dự phòng ${index + 1} — Model`,
+    };
+    if (entry.kind.value === "google") {
+      setFieldError(urlField, "");
+      setFieldError(modelField, "");
+      return;
+    }
+    const urlProblem = baseUrlProblem(entry.baseUrl.value);
+    const modelProblemText = modelProblem(entry.model.value);
+    setFieldError(urlField, urlProblem);
+    setFieldError(modelField, modelProblemText);
+    if (urlProblem) {
+      invalid.push(urlField);
+      fallbackInvalid = true;
+    }
+    if (modelProblemText) {
+      invalid.push(modelField);
+      fallbackInvalid = true;
+    }
+  });
+
+  // Surface the inline errors even if the section was collapsed before submit.
+  if (fallbackInvalid) fallbackDetails.open = true;
   if (invalid.length) renderProviderSummary(invalid);
   else providerSummary.hidden = true;
   return invalid;
@@ -282,8 +617,12 @@ async function saveProvider(): Promise<void> {
   // Snapshot the form at submit time, then merge it over fresh storage in the
   // queue so a provider save cannot drop another form's newer values.
   const provider = providerFromForm();
+  const fallbackProviders = fallbacksFromForm();
+  const providerStrategy = strategyFromForm();
   try {
-    await queueSave(() => mergeSave((fresh) => ({ ...fresh, provider })));
+    await queueSave(() =>
+      mergeSave((fresh) => ({ ...fresh, provider, fallbackProviders, providerStrategy })),
+    );
     show("Đã lưu nhà cung cấp", true);
   } catch (err) {
     // Covers a rejected initial load as well as a failed write.
@@ -342,12 +681,7 @@ providerKind.addEventListener("change", () => {
 });
 
 toggleApiKey.addEventListener("click", () => {
-  const reveal = providerApiKey.type === "password";
-  providerApiKey.type = reveal ? "text" : "password";
-  toggleApiKey.setAttribute("aria-pressed", String(reveal));
-  const label = reveal ? "Ẩn API key" : "Hiện API key";
-  toggleApiKey.setAttribute("aria-label", label);
-  toggleApiKey.title = label;
+  setKeyVisible(providerApiKey, toggleApiKey, providerApiKey.type === "password");
 });
 
 for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -518,6 +852,11 @@ async function init(): Promise<void> {
   setInitial("providerApiKey", s.provider.apiKey);
   setInitial("providerModel", s.provider.model);
   setInitialChecked("providerVision", s.provider.vision);
+  setInitial("providerStrategy", s.providerStrategy);
+  if (!fallbacksEdited) {
+    renderFallbacks(s.fallbackProviders);
+    if (s.fallbackProviders.length > 0) fallbackDetails.open = true;
+  }
   modes = s.readerModes;
   renderModes();
   initAddForm();
