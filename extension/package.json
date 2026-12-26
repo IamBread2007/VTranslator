@@ -2,7 +2,7 @@
   "name": "manga-translator-extension",
   "private": true,
   "type": "module",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "scripts": {
     "build": "node build.mjs",
     "package": "node ../scripts/package-release.mjs",
